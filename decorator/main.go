@@ -22,4 +22,6 @@ func main() {
 
 	f := h(printHello)
 	f()
+
+	fmt.Println("another hello world")
 }
