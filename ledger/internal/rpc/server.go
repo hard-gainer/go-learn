@@ -1,0 +1,163 @@
+package rpc
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"time"
+
+	"ledger/app"
+	ledgerv1 "ledger/ledger/v1"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/emptypb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+type Server struct {
+	ledgerv1.UnimplementedLedgerServiceServer
+	service app.Service
+}
+
+func New(service app.Service) *Server {
+	return &Server{service: service}
+}
+
+func (s *Server) AddTransaction(ctx context.Context, req *ledgerv1.CreateTransactionRequest) (*ledgerv1.Transaction, error) {
+	tx, err := transactionFromRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	created, err := s.service.AddTransaction(ctx, tx)
+	if err != nil {
+		return nil, serviceError(ctx, "add transaction", err)
+	}
+	return transactionResponse(created), nil
+}
+
+func (s *Server) ListTransactions(ctx context.Context, _ *emptypb.Empty) (*ledgerv1.ListTransactionsResponse, error) {
+	transactions, err := s.service.ListTransactions(ctx)
+	if err != nil {
+		return nil, serviceError(ctx, "list transactions", err)
+	}
+	response := &ledgerv1.ListTransactionsResponse{Transactions: make([]*ledgerv1.Transaction, 0, len(transactions))}
+	for _, tx := range transactions {
+		response.Transactions = append(response.Transactions, transactionResponse(tx))
+	}
+	return response, nil
+}
+
+func (s *Server) SetBudget(ctx context.Context, req *ledgerv1.CreateBudgetRequest) (*ledgerv1.Budget, error) {
+	budget := app.Budget{Category: req.GetCategory(), Limit: req.GetLimit()}
+	if err := s.service.SetBudget(ctx, budget); err != nil {
+		return nil, serviceError(ctx, "set budget", err)
+	}
+	return &ledgerv1.Budget{Category: budget.Category, Limit: budget.Limit}, nil
+}
+
+func (s *Server) ListBudgets(ctx context.Context, _ *emptypb.Empty) (*ledgerv1.ListBudgetsResponse, error) {
+	budgets, err := s.service.ListBudgets(ctx)
+	if err != nil {
+		return nil, serviceError(ctx, "list budgets", err)
+	}
+	response := &ledgerv1.ListBudgetsResponse{Budgets: make([]*ledgerv1.Budget, 0, len(budgets))}
+	for _, budget := range budgets {
+		response.Budgets = append(response.Budgets, &ledgerv1.Budget{Category: budget.Category, Limit: budget.Limit})
+	}
+	return response, nil
+}
+
+func (s *Server) GetReportSummary(ctx context.Context, req *ledgerv1.ReportSummaryRequest) (*ledgerv1.ReportSummaryResponse, error) {
+	from, fromErr := time.Parse(time.DateOnly, req.GetFrom())
+	to, toErr := time.Parse(time.DateOnly, req.GetTo())
+	if fromErr != nil || toErr != nil || len(req.GetFrom()) != len(time.DateOnly) || len(req.GetTo()) != len(time.DateOnly) {
+		return nil, status.Error(codes.InvalidArgument, "from and to must be YYYY-MM-DD")
+	}
+	summary, err := s.service.GetReportSummary(ctx, from, to)
+	if err != nil {
+		return nil, serviceError(ctx, "get report summary", err)
+	}
+	totals := make(map[string]float64, len(summary))
+	for _, entry := range summary {
+		totals[entry.Category] = entry.Total
+	}
+	return &ledgerv1.ReportSummaryResponse{Totals: totals}, nil
+}
+
+func (s *Server) ImportTransactions(ctx context.Context, req *ledgerv1.ImportTransactionsRequest) (*ledgerv1.ImportTransactionsResponse, error) {
+	items := req.GetTransactions()
+	transactions := make([]app.Transaction, 0, len(items))
+	indexes := make([]int, 0, len(items))
+	response := &ledgerv1.ImportTransactionsResponse{}
+	for index, item := range items {
+		if err := ctx.Err(); err != nil {
+			return nil, status.FromContextError(err).Err()
+		}
+		tx, err := transactionFromRequest(item)
+		if err != nil {
+			response.Errors = append(response.Errors, &ledgerv1.ImportFailure{Index: int64(index), Error: status.Convert(err).Message()})
+			continue
+		}
+		transactions = append(transactions, tx)
+		indexes = append(indexes, index)
+	}
+	summary, err := s.service.ImportTransactions(ctx, transactions, int(req.GetWorkerCount()))
+	if err != nil {
+		return nil, serviceError(ctx, "import transactions", err)
+	}
+	response.Accepted = summary.Accepted
+	response.Rejected = summary.Rejected + int64(len(response.Errors))
+	for _, failure := range summary.Errors {
+		index := indexes[failure.Index]
+		err := serviceError(ctx, fmt.Sprintf("import transaction at index %d", index), failure.Err)
+		response.Errors = append(response.Errors, &ledgerv1.ImportFailure{Index: int64(index), Error: status.Convert(err).Message()})
+	}
+	slices.SortFunc(response.Errors, func(a, b *ledgerv1.ImportFailure) int { return cmp.Compare(a.Index, b.Index) })
+	return response, nil
+}
+
+func transactionFromRequest(req *ledgerv1.CreateTransactionRequest) (app.Transaction, error) {
+	transaction := app.Transaction{Amount: req.GetAmount(), Category: req.GetCategory(), Description: req.GetDescription()}
+	value := req.GetDate()
+	if value == "" {
+		return transaction, nil
+	}
+	layout := time.RFC3339
+	if len(value) == len(time.DateOnly) {
+		layout = time.DateOnly
+	}
+	date, err := time.Parse(layout, value)
+	if err != nil {
+		return app.Transaction{}, status.Error(codes.InvalidArgument, "date must be YYYY-MM-DD or RFC 3339")
+	}
+	transaction.Date = date
+	return transaction, nil
+}
+
+func transactionResponse(tx app.Transaction) *ledgerv1.Transaction {
+	return &ledgerv1.Transaction{
+		Id: int64(tx.ID), Amount: tx.Amount, Category: tx.Category,
+		Description: tx.Description, Date: timestamppb.New(tx.Date),
+	}
+}
+
+func serviceError(ctx context.Context, operation string, err error) error {
+	var invalid *app.ValidationError
+	switch {
+	case ctx.Err() != nil:
+		return status.FromContextError(ctx.Err()).Err()
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return status.FromContextError(err).Err()
+	case errors.As(err, &invalid):
+		return status.Error(codes.InvalidArgument, invalid.Error())
+	case errors.Is(err, app.ErrBudgetExceeded):
+		return status.Error(codes.FailedPrecondition, app.ErrBudgetExceeded.Error())
+	default:
+		log.Printf("%s: %v", operation, err)
+		return status.Error(codes.Internal, "internal server error")
+	}
+}

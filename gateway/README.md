@@ -1,15 +1,13 @@
 # Gateway
 
-Gateway на порту `8080` обслуживает бюджеты, транзакции и сводку расходов. Данные хранятся в PostgreSQL. Отдельный отчёт Ledger можно запустить на порту `8081` с кешем Redis.
+Gateway на порту `8080` принимает HTTP-запросы к бюджетам, транзакциям и сводке расходов. Операции выполняет Ledger через gRPC.
 
 ## Запуск
 
-Создайте базу `cashapp` командой `createdb -h localhost -U postgres cashapp` или при запуске контейнера с `POSTGRES_DB=cashapp`. Установите Goose по [инструкции Ledger](../ledger/README.md). Из корня репозитория выполните следующие команды.
+Для запуска общего стенда используйте [инструкцию Docker Compose](../README.md#запуск-через-docker-compose). После запуска Ledger отдельно Gateway можно запустить из корня репозитория.
 
 ```bash
-export DATABASE_URL='postgres://postgres:postgres@localhost:5432/cashapp?sslmode=disable'
-make migrate-up
-go -C gateway run .
+LEDGER_ADDR=localhost:50051 go -C gateway run .
 ```
 
 ## Проверка через cURL

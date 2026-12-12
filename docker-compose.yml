@@ -4,11 +4,11 @@ services:
   db:
     image: postgres:19-alpine
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: cashcraft
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-cashcraft}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql
     healthcheck:
@@ -17,19 +17,31 @@ services:
       timeout: 3s
       retries: 10
 
-  gateway:
-    build:
-      context: ./gateway
-      dockerfile: Dockerfile
-      additional_contexts:
-        ledger: ./ledger
+  ledger:
+    build: ./ledger
     environment:
-      DATABASE_URL: postgres://postgres:postgres@db:5432/cashcraft?sslmode=disable
-    ports:
-      - "8080:8080"
+      LEDGER_PORT: ${LEDGER_PORT:-50051}
+      DATABASE_URL: ${LEDGER_DATABASE_URL:-}
+      DB_HOST: db
+      DB_USER: ${POSTGRES_USER:-postgres}
+      DB_PASS: ${POSTGRES_PASSWORD:-postgres}
+      DB_NAME: ${POSTGRES_DB:-cashcraft}
     depends_on:
       db:
         condition: service_healthy
+
+  gateway:
+    build: ./gateway
+    environment:
+      LEDGER_ADDR: ${LEDGER_ADDR:-ledger:${LEDGER_PORT:-50051}}
+      REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-2s}
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      ledger:
+        condition: service_started
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8080/ping"]
       interval: 5s

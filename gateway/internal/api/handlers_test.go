@@ -2,129 +2,160 @@ package api
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
-	ledger "ledger/app"
-	"ledger/testutil"
+	ledgerv1 "gateway/ledger/v1"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-func newTestService(t *testing.T) ledger.Service {
+type stubConn struct {
+	grpc.ClientConnInterface
+	invoke func(context.Context, string, any, any) error
+}
+
+func (c stubConn) Invoke(ctx context.Context, method string, request, response any, _ ...grpc.CallOption) error {
+	return c.invoke(ctx, method, request, response)
+}
+
+func routeWithRPC(t *testing.T, wantMethod string, wantRequest, reply proto.Message, rpcErr error) http.Handler {
 	t.Helper()
-	return testutil.NewService(t, "../../../ledger/migrations/00001_create_budgets_and_expenses.up.sql")
+	client := ledgerv1.NewLedgerServiceClient(stubConn{invoke: func(_ context.Context, method string, request, response any) error {
+		if method != wantMethod || !proto.Equal(request.(proto.Message), wantRequest) {
+			t.Fatalf("RPC = %s %v, want %s %v", method, request, wantMethod, wantRequest)
+		}
+		if reply != nil {
+			proto.Merge(response.(proto.Message), reply)
+		}
+		return rpcErr
+	}})
+	mux := http.NewServeMux()
+	RegisterRoutes(mux, client)
+	return mux
 }
 
-func setTestBudget(t *testing.T, svc ledger.Service, budget ledger.Budget) {
+func checkHTTP(t *testing.T, handler http.Handler, method, path, body string, wantStatus int, wantBody string) {
 	t.Helper()
-	if err := svc.SetBudget(t.Context(), budget); err != nil {
-		t.Fatal(err)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(method, path, strings.NewReader(body)))
+	if response.Code != wantStatus || response.Header().Get("Content-Type") != jsonContentType ||
+		strings.TrimSpace(response.Body.String()) != wantBody {
+		t.Fatalf("%s %s = %d %s, headers = %v; want %d %s", method, path, response.Code, response.Body, response.Header(), wantStatus, wantBody)
 	}
 }
 
-func storedTransactions(t *testing.T, svc ledger.Service) []ledger.Transaction {
-	t.Helper()
-	transactions, err := svc.ListTransactions(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return transactions
-}
-
-func TestBudgetAndTransactionFlow(t *testing.T) {
-	const (
-		budget      = `{"category":"food","limit":5000}`
-		input       = `{"amount":3000,"category":"food","description":"lunch","date":"2026-11-22"}`
-		transaction = `{"id":1,"amount":3000,"category":"food","description":"lunch","date":"2026-11-22T00:00:00Z"}`
-	)
-	request := func(t *testing.T, handler http.Handler, method, path, body string, wantStatus int) string {
-		t.Helper()
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		if body != "" {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, req)
-		if w.Code != wantStatus || w.Header().Get("Content-Type") != "application/json; charset=utf-8" {
-			t.Fatalf("%s %s: status = %d, want %d; headers = %v, body = %s", method, path, w.Code, wantStatus, w.Header(), w.Body)
-		}
-		return strings.TrimSpace(w.Body.String())
-	}
-	setup := func(t *testing.T) http.Handler {
-		t.Helper()
-		mux := http.NewServeMux()
-		RegisterRoutes(mux, newTestService(t))
-		if got := request(t, mux, http.MethodPost, "/api/budgets", budget, http.StatusCreated); got != budget {
-			t.Fatalf("created budget = %s, want %s", got, budget)
-		}
-		return mux
+func TestHTTPRoutesUseLedgerRPC(t *testing.T) {
+	const budgetJSON = `{"category":"food","limit":100}`
+	const inputJSON = `{"amount":25,"category":"food","description":"lunch","date":"2025-09-10T23:30:00-02:00"}`
+	const transactionJSON = `{"id":1,"amount":25,"category":"food","description":"lunch","date":"2025-09-10T00:00:00Z"}`
+	budget := &ledgerv1.Budget{Category: "food", Limit: 100}
+	transaction := &ledgerv1.Transaction{
+		Id: 1, Amount: 25, Category: "food", Description: "lunch",
+		Date: timestamppb.New(time.Date(2025, 9, 10, 0, 0, 0, 0, time.UTC)),
 	}
 
-	t.Run("ok", func(t *testing.T) {
-		handler := setup(t)
-		if got := request(t, handler, http.MethodPost, "/api/transactions", input, http.StatusCreated); got != transaction {
-			t.Fatalf("created transaction = %s, want %s", got, transaction)
-		}
-		if got, want := request(t, handler, http.MethodGet, "/api/transactions", "", http.StatusOK), "["+transaction+"]"; got != want {
-			t.Fatalf("transactions = %s, want %s", got, want)
-		}
-	})
-
-	t.Run("exceeded", func(t *testing.T) {
-		handler := setup(t)
-		request(t, handler, http.MethodPost, "/api/transactions", input, http.StatusCreated)
-		const excess = `{"amount":2500,"category":"food","description":"dinner","date":"2026-11-22"}`
-		got := request(t, handler, http.MethodPost, "/api/transactions", excess, http.StatusConflict)
-		if want := `{"error":"budget exceeded"}`; got != want {
-			t.Fatalf("error response = %s, want %s", got, want)
-		}
-		if got, want := request(t, handler, http.MethodGet, "/api/transactions", "", http.StatusOK), "["+transaction+"]"; got != want {
-			t.Fatalf("transactions after conflict = %s, want %s", got, want)
-		}
-	})
-
-	t.Run("bad_json", func(t *testing.T) {
-		handler := setup(t)
-		got := request(t, handler, http.MethodPost, "/api/transactions", `{"amount":}`, http.StatusBadRequest)
-		var body map[string]string
-		if err := json.Unmarshal([]byte(got), &body); err != nil || len(body) != 1 || !strings.HasPrefix(body["error"], "invalid JSON: ") {
-			t.Fatalf("error response = %s, decode error = %v", got, err)
-		}
-	})
-}
-
-func TestReadAndBudgetStorageErrors(t *testing.T) {
-	t.Parallel()
-
-	storageErr := errors.New("database unavailable")
-	for _, tc := range []struct {
-		name    string
-		method  string
-		path    string
-		body    string
-		handler http.HandlerFunc
+	for _, test := range []struct {
+		name, method, path, body, rpc string
+		request, reply                proto.Message
+		code                          int
+		response                      string
 	}{
-		{"list budgets", http.MethodGet, "/api/budgets", "",
-			listBudgets(func(context.Context) ([]ledger.Budget, error) { return nil, storageErr })},
-		{"set budget", http.MethodPost, "/api/budgets", `{"category":"food","limit":100}`,
-			createBudget(func(context.Context, ledger.Budget) error { return storageErr })},
-		{"list transactions", http.MethodGet, "/api/transactions", "",
-			listTransactions(func(context.Context) ([]ledger.Transaction, error) { return nil, storageErr })},
+		{"set budget", http.MethodPost, "/api/budgets", budgetJSON, ledgerv1.LedgerService_SetBudget_FullMethodName,
+			&ledgerv1.CreateBudgetRequest{Category: "food", Limit: 100}, budget, http.StatusCreated, budgetJSON},
+		{"list budgets", http.MethodGet, "/api/budgets", "", ledgerv1.LedgerService_ListBudgets_FullMethodName,
+			&emptypb.Empty{}, &ledgerv1.ListBudgetsResponse{Budgets: []*ledgerv1.Budget{budget}}, http.StatusOK, "[" + budgetJSON + "]"},
+		{"empty budgets", http.MethodGet, "/api/budgets", "", ledgerv1.LedgerService_ListBudgets_FullMethodName,
+			&emptypb.Empty{}, &ledgerv1.ListBudgetsResponse{}, http.StatusOK, "[]"},
+		{"add transaction", http.MethodPost, "/api/transactions", inputJSON, ledgerv1.LedgerService_AddTransaction_FullMethodName,
+			&ledgerv1.CreateTransactionRequest{Category: "food", Amount: 25, Description: "lunch", Date: "2025-09-10"}, transaction, http.StatusCreated, transactionJSON},
+		{"list transactions", http.MethodGet, "/api/transactions", "", ledgerv1.LedgerService_ListTransactions_FullMethodName,
+			&emptypb.Empty{}, &ledgerv1.ListTransactionsResponse{Transactions: []*ledgerv1.Transaction{transaction}}, http.StatusOK, "[" + transactionJSON + "]"},
+		{"empty transactions", http.MethodGet, "/api/transactions", "", ledgerv1.LedgerService_ListTransactions_FullMethodName,
+			&emptypb.Empty{}, &ledgerv1.ListTransactionsResponse{}, http.StatusOK, "[]"},
+		{"report totals", http.MethodGet, "/api/reports/summary?from=2025-09-01&to=2025-09-30", "", ledgerv1.LedgerService_GetReportSummary_FullMethodName,
+			&ledgerv1.ReportSummaryRequest{From: "2025-09-01", To: "2025-09-30"}, &ledgerv1.ReportSummaryResponse{Totals: map[string]float64{"food": 25}}, http.StatusOK, `{"food":25}`},
+		{"empty report", http.MethodGet, "/api/reports/summary?from=2025-09-01&to=2025-09-30", "", ledgerv1.LedgerService_GetReportSummary_FullMethodName,
+			&ledgerv1.ReportSummaryRequest{From: "2025-09-01", To: "2025-09-30"}, &ledgerv1.ReportSummaryResponse{}, http.StatusOK, "{}"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
-			w := httptest.NewRecorder()
-			tc.handler.ServeHTTP(w, req)
-			if w.Code != http.StatusInternalServerError ||
-				w.Header().Get("Content-Type") != "application/json; charset=utf-8" ||
-				strings.TrimSpace(w.Body.String()) != `{"error":"internal server error"}` {
-				t.Fatalf("status = %d, headers = %v, body = %s", w.Code, w.Header(), w.Body)
-			}
+		t.Run(test.name, func(t *testing.T) {
+			handler := routeWithRPC(t, test.rpc, test.request, test.reply, nil)
+			checkHTTP(t, handler, test.method, test.path, test.body, test.code, test.response)
 		})
+	}
+}
+
+func TestLedgerStatusesMapToHTTP(t *testing.T) {
+	for _, test := range []struct {
+		rpcCode codes.Code
+		message string
+		code    int
+		body    string
+	}{
+		{codes.InvalidArgument, "amount must be a positive number", http.StatusBadRequest, `{"error":"amount must be a positive number"}`},
+		{codes.FailedPrecondition, "budget exceeded", http.StatusConflict, `{"error":"budget exceeded"}`},
+		{codes.Aborted, "budget exceeded", http.StatusConflict, `{"error":"budget exceeded"}`},
+		{codes.DeadlineExceeded, "deadline exceeded", http.StatusGatewayTimeout, `{"error":"request timed out or was canceled"}`},
+		{codes.Internal, "database unavailable", http.StatusInternalServerError, `{"error":"internal server error"}`},
+		{codes.Unavailable, "connection lost", http.StatusInternalServerError, `{"error":"internal server error"}`},
+	} {
+		t.Run(test.rpcCode.String(), func(t *testing.T) {
+			handler := routeWithRPC(t, ledgerv1.LedgerService_AddTransaction_FullMethodName,
+				&ledgerv1.CreateTransactionRequest{Date: "0001-01-01"}, nil, status.Error(test.rpcCode, test.message))
+			checkHTTP(t, handler, http.MethodPost, "/api/transactions", "{}", test.code, test.body)
+		})
+	}
+}
+
+func TestBulkTransactionsKeepsSourceIndexes(t *testing.T) {
+	transaction := func(amount float64, description string) *ledgerv1.CreateTransactionRequest {
+		return &ledgerv1.CreateTransactionRequest{Amount: amount, Category: "food", Description: description, Date: "2025-09-10"}
+	}
+	const body = `[
+		{"amount":1,"category":"food","description":"wrong date","date":"2025-02-30"},
+		{"amount":25,"category":"food","description":"lunch","date":"2025-09-10"},
+		null,
+		{"amount":100,"category":"food","description":"dinner","date":"2025-09-10"}
+	]`
+	handler := routeWithRPC(t, ledgerv1.LedgerService_ImportTransactions_FullMethodName,
+		&ledgerv1.ImportTransactionsRequest{Transactions: []*ledgerv1.CreateTransactionRequest{transaction(25, "lunch"), transaction(100, "dinner")}, WorkerCount: 2},
+		&ledgerv1.ImportTransactionsResponse{Accepted: 1, Rejected: 1, Errors: []*ledgerv1.ImportFailure{{Index: 1, Error: "budget exceeded"}}}, nil)
+	checkHTTP(t, handler, http.MethodPost, "/api/transactions/bulk?workers=2", body, http.StatusOK,
+		`{"accepted":1,"rejected":3,"errors":[{"index":0,"error":"invalid JSON: date must be YYYY-MM-DD or RFC 3339"},{"index":2,"error":"transaction must be a JSON object"},{"index":3,"error":"budget exceeded"}]}`)
+
+	handler = routeWithRPC(t, ledgerv1.LedgerService_ImportTransactions_FullMethodName,
+		&ledgerv1.ImportTransactionsRequest{WorkerCount: defaultImportWorkers}, &ledgerv1.ImportTransactionsResponse{}, nil)
+	checkHTTP(t, handler, http.MethodPost, "/api/transactions/bulk", "[]", http.StatusOK, `{"accepted":0,"rejected":0,"errors":[]}`)
+}
+
+func TestInvalidHTTPRequestsDoNotCallLedger(t *testing.T) {
+	for _, test := range []struct{ path, body, errorPrefix string }{
+		{"/api/budgets", `{"limit":}`, "invalid JSON:"},
+		{"/api/transactions", `{"amount":}`, "invalid JSON:"},
+		{"/api/transactions", "{} {}", "request body must contain exactly one JSON object"},
+		{"/api/transactions", `{"date":"2025-02-30"}`, "invalid JSON: date must be YYYY-MM-DD or RFC 3339"},
+		{"/api/transactions/bulk", "{}", "invalid JSON:"},
+		{"/api/transactions/bulk", "null", "request body must be an array of transactions"},
+		{"/api/transactions/bulk", "[{]", "invalid JSON:"},
+		{"/api/transactions/bulk", "[] []", "request body must contain exactly one JSON array"},
+		{"/api/transactions/bulk?workers=0", "[]", "workers must be an integer from 1 to 32"},
+		{"/api/transactions/bulk?workers=33", "[]", "workers must be an integer from 1 to 32"},
+		{"/api/transactions/bulk?workers=", "[]", "workers must be an integer from 1 to 32"},
+	} {
+		handler := routeWithRPC(t, "", nil, nil, nil)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, test.path, strings.NewReader(test.body)))
+		if response.Code != http.StatusBadRequest || response.Header().Get("Content-Type") != jsonContentType ||
+			!strings.HasPrefix(response.Body.String(), `{"error":"`+test.errorPrefix) {
+			t.Errorf("%s %s = %d %s", test.path, test.body, response.Code, response.Body)
+		}
 	}
 }

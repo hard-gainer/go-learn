@@ -10,73 +10,73 @@
 | `ledger/internal/service` | Операции с бюджетами и транзакциями, проверка лимита, параллельный расчёт сводки и пакетный импорт |
 | `ledger/internal/repository/pg` | SQL-запросы PostgreSQL и атомарные операции записи по категории |
 | `ledger/app`, `ledger/internal/db` | Фабрика сервиса, настройки подключения из окружения и управление пулом PostgreSQL |
-| `gateway/internal/api` | HTTP-маршруты, DTO и преобразование ошибок сервиса в ответы API |
+| `ledger/internal/rpc` | gRPC-сервер, преобразование сообщений и ошибок Ledger |
+| `gateway/internal/api` | HTTP-маршруты, DTO, вызовы Ledger и преобразование gRPC-статусов |
+| `proto/ledger/v1` | Общий контракт Protobuf для обоих сервисов |
 
-При старте Gateway вызывает `ledger/app.New(ctx)`. Фабрика проверяет подключение через `PingContext`, собирает репозитории и возвращает `Service`, функцию закрытия пула и ошибку. Gateway передаёт сервис HTTP-обработчикам и откладывает вызов функции закрытия через `defer`. Миграции применяются отдельно перед запуском.
+Ledger запускает gRPC-сервер и подключается к PostgreSQL. Gateway проверяет доступность Ledger через gRPC Health при запуске и передаёт контекст HTTP-запроса в каждый RPC. `/ping` проверяет HTTP-сервер Gateway.
 
 ## Запуск через Docker Compose
 
-Compose запускает Gateway и PostgreSQL. Gateway использует Ledger как Go-модуль. Дополнительный контекст сборки `ledger` передаёт его исходники для локальной зависимости `replace ledger => ../ledger`. Образ Ledger можно собрать отдельно.
-
-Выполните из корня репозитория.
-
-1. Запустите PostgreSQL и дождитесь статуса `healthy`.
-
-   ```bash
-   docker compose up -d --wait db
-   docker compose ps
-   ```
-
-2. Установите Goose и примените миграции с хоста через опубликованный порт PostgreSQL. Контейнер Gateway подключается к той же базе `cashcraft` по имени `db`.
-
-   ```bash
-   GOBIN="$PWD/ledger/.bin" go install github.com/pressly/goose/v3/cmd/goose@v3.30.1
-   DATABASE_URL='postgres://postgres:postgres@localhost:5432/cashcraft?sslmode=disable' make migrate-up
-   ```
-
-3. Соберите и запустите Gateway.
-
-   ```bash
-   docker compose up -d --build --wait gateway
-   docker compose ps
-   ```
-
-4. Проверьте `/ping` внутри контейнера и с хоста. Оба запроса возвращают `"pong"`.
-
-   ```bash
-   docker compose exec gateway wget -qO- http://localhost:8080/ping
-   curl -i http://localhost:8080/ping
-   ```
-
-   Для остальных маршрутов используйте примеры запросов к [бюджетам и транзакциям](#проверка-через-curl), [сводке расходов](#сводка-расходов-в-gateway) и [пакетному импорту](#пакетный-импорт-транзакций).
-
-### Сборка образов вручную
-
-```bash
-docker build --build-context ledger=./ledger -t go-learn-gateway ./gateway
-docker build -t go-learn-ledger ./ledger
-```
-
-Чтобы проверить образ Gateway через `docker run`, оставьте PostgreSQL из Compose запущенным и примените миграции по шагам выше. Освободите порт `8080`, остановив Compose-сервис `gateway`, если он уже запущен.
-
-```bash
-docker compose stop gateway
-docker run --rm --network go-learn_default -p 8080:8080 \
-  -e DATABASE_URL='postgres://postgres:postgres@db:5432/cashcraft?sslmode=disable' \
-  go-learn-gateway
-```
-
-В другом терминале выполните `curl -i http://localhost:8080/ping`.
-
-## Запуск Gateway
+Compose запускает PostgreSQL, Ledger и Gateway. Миграции Goose выполняются с хоста через опубликованный порт PostgreSQL. Внутри сети Compose Ledger подключается к `db:5432`, а Gateway обращается к `ledger:50051`.
 
 Выполните из корня репозитория.
 
 ```bash
-go -C gateway run .
+cp .env.example .env
+GOBIN="$PWD/ledger/.bin" go install github.com/pressly/goose/v3/cmd/goose@v3.30.1
+docker compose up -d --wait db
+make migrate-up
+make compose-up
+docker compose ps
 ```
 
-Gateway слушает порт `8080` и хранит бюджеты и транзакции в PostgreSQL. Примените миграции перед запуском. В новой базе бюджеты создаются через `POST /api/budgets`.
+При запуске по шагам после `make migrate-up` можно сначала выполнить `docker compose up -d --build ledger`, затем `docker compose up -d --build --wait gateway`. `make logs` выводит логи всех трёх сервисов. `make compose-down` останавливает стенд и сохраняет том PostgreSQL.
+
+```bash
+curl -i http://localhost:8080/ping
+curl -i http://localhost:8080/api/transactions
+docker compose exec gateway wget -qO- http://localhost:8080/ping
+```
+
+Примеры записи данных и проверки сводки приведены в разделах [«Проверка через cURL»](#проверка-через-curl), [«Сводка расходов в Gateway»](#сводка-расходов-в-gateway) и [«Пакетный импорт транзакций»](#пакетный-импорт-транзакций).
+
+## Переменные окружения
+
+| Переменная | Назначение |
+| --- | --- |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Пользователь, пароль и база в Compose, по умолчанию `postgres`, `postgres`, `cashcraft` |
+| `POSTGRES_PORT` | Порт PostgreSQL на хосте, по умолчанию `5432` |
+| `DATABASE_URL` | DSN с хоста для `make migrate-up` и `make migrate-down`, например `postgres://postgres:postgres@localhost:5432/cashcraft?sslmode=disable`. Ledger также читает его при локальном запуске |
+| `LEDGER_DATABASE_URL` | Необязательный DSN для Ledger внутри Compose. По умолчанию Ledger собирает DSN из `DB_HOST=db` и настроек PostgreSQL |
+| `LEDGER_PORT` | Порт gRPC в Ledger, по умолчанию `50051`. В Compose он доступен во внутренней сети |
+| `LEDGER_ADDR` | Адрес Ledger для Gateway, `ledger:50051` в Compose и `localhost:50051` при локальном запуске |
+| `GATEWAY_PORT` | Порт HTTP на хосте, по умолчанию `8080`. Внутри контейнера Gateway слушает `8080` |
+| `REQUEST_TIMEOUT` | Таймаут HTTP-запроса и его RPC, по умолчанию `2s`. Проверка доступности Ledger при запуске Gateway ограничена 10 секундами |
+
+Если меняете `POSTGRES_PORT`, обновите порт в `DATABASE_URL`. Если меняете `LEDGER_PORT`, укажите тот же порт в `LEDGER_ADDR`.
+
+## Сборка и запуск вне Compose
+
+`make build` собирает `bin/ledger` и `bin/gateway`. После миграций запустите Ledger с `DATABASE_URL`, затем запустите Gateway в другом терминале.
+
+```bash
+DATABASE_URL='postgres://postgres:postgres@localhost:5432/cashcraft?sslmode=disable' ./bin/ledger
+LEDGER_ADDR=localhost:50051 ./bin/gateway
+```
+
+Образы можно собрать отдельно командой `docker build -t go-learn-gateway ./gateway` и `docker build -t go-learn-ledger ./ledger`.
+
+## Генерация gRPC-кода
+
+Установите `protoc` и Go-плагины. `make proto` генерирует локальные пакеты для обоих модулей из одного контракта. Готовые файлы входят в репозиторий. [Руководство gRPC для Go](https://grpc.io/docs/languages/go/quickstart/)
+
+```bash
+go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
+go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
+export PATH="$PATH:$(go env GOPATH)/bin"
+make proto
+```
 
 ## Миграции PostgreSQL
 
@@ -99,13 +99,7 @@ make migrate-up
 make migrate-down
 ```
 
-Применяйте миграции перед первым запуском и после каждого изменения схемы. После успешного `make migrate-up` запустите Gateway из того же терминала, чтобы он получил `DATABASE_URL`.
-
-```bash
-go -C gateway run .
-```
-
-Отдельный процесс Ledger для CLI и кешируемого HTTP-отчёта использует ту же `DATABASE_URL`.
+Применяйте миграции перед первым запуском Ledger и после каждого изменения схемы. CLI и кешируемый HTTP-отчёт Ledger используют ту же `DATABASE_URL`.
 
 Если `DATABASE_URL` не задана, Ledger собирает адрес из `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS` и `DB_NAME`. Значения по умолчанию для локальной разработки — `localhost`, `5432`, `postgres`, `postgres` и `cashapp` соответственно, с `sslmode=disable`.
 
@@ -127,11 +121,10 @@ Ledger выводит JSON-массив с суммой расходов по к
 Из корня репозитория запустите тесты обоих модулей. Для интеграционных тестов задайте `TEST_DATABASE_URL` с адресом тестовой базы PostgreSQL. Тесты создают и удаляют отдельную схему для каждого сценария. Для проверки кеша также задайте `TEST_REDIS_ADDR` с адресом тестового Redis и при необходимости `REDIS_DB` и `REDIS_PASSWORD`. Без этих адресов соответствующие тесты пропускаются. Флаг `-v` показывает отдельные сценарии.
 
 ```bash
-go -C ledger test -v ./...
-go -C gateway test -v ./...
+make test
 ```
 
-Покрытие операторов в Gateway и Ledger с тестовыми PostgreSQL и Redis составляет **78,5%**. Чтобы получить общий профиль покрытия и HTML-отчёт, выполните из корня репозитория следующее.
+Чтобы получить общий профиль покрытия и HTML-отчёт, выполните из корня репозитория следующее.
 
 ```bash
 (
@@ -139,7 +132,7 @@ go -C gateway test -v ./...
   GOWORK=off go -C "$coverage_workspace" work init "$PWD/gateway" "$PWD/ledger" &&
   export GOWORK="$coverage_workspace/go.work" &&
   go test ./gateway/... ./ledger/... -cover \
-    -coverpkg=./gateway,./gateway/internal/api,./ledger,./ledger/app,./ledger/internal/domain,./ledger/internal/service,./ledger/internal/repository/pg,./ledger/internal/db,./ledger/internal/cache,./ledger/internal/report \
+    -coverpkg=./gateway,./gateway/internal/api,./ledger,./ledger/app,./ledger/internal/domain,./ledger/internal/service,./ledger/internal/repository/pg,./ledger/internal/db,./ledger/internal/cache,./ledger/internal/report,./ledger/internal/rpc \
     -coverprofile=cover.out &&
   go tool cover -func=cover.out &&
   go tool cover -html=cover.out -o cover.html
@@ -162,6 +155,8 @@ go -C gateway test -v ./...
 | `GET /api/reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD` | `200 OK` и объект с суммами расходов по категориям за период |
 
 Ответы API имеют заголовок `Content-Type: application/json; charset=utf-8`. Ошибки запроса возвращаются в формате `{"error":"описание"}`. Для одиночных операций ошибка валидации даёт `400 Bad Request`, превышение бюджета даёт `409 Conflict`, внутренняя ошибка даёт `500 Internal Server Error`.
+
+Gateway преобразует `InvalidArgument` в `400`, `FailedPrecondition` и `Aborted` в `409`, `DeadlineExceeded` в `504`. Остальные ошибки RPC дают `500`.
 
 ## Сводка расходов в Gateway
 

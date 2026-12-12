@@ -1,29 +1,29 @@
 package api
 
 import (
-	"context"
-	"errors"
 	"net/http"
 
-	ledger "ledger/app"
+	ledgerv1 "gateway/ledger/v1"
+
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
-func listTransactions(list func(context.Context) ([]ledger.Transaction, error)) http.HandlerFunc {
+func listTransactions(client ledgerv1.LedgerServiceClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		transactions, err := list(r.Context())
+		result, err := client.ListTransactions(r.Context(), &emptypb.Empty{})
 		if err != nil {
-			writeInternalError(w, "list transactions", err)
+			writeRPCError(w, r, "list transactions", err)
 			return
 		}
-		response := make([]TransactionResponse, 0, len(transactions))
-		for _, tx := range transactions {
+		response := make([]TransactionResponse, 0, len(result.GetTransactions()))
+		for _, tx := range result.GetTransactions() {
 			response = append(response, NewTransactionResponse(tx))
 		}
 		WriteJSON(w, http.StatusOK, response)
 	}
 }
 
-func createTransaction(addTransaction func(context.Context, ledger.Transaction) (ledger.Transaction, error)) http.HandlerFunc {
+func createTransaction(client ledgerv1.LedgerServiceClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req CreateTransactionRequest
 		if err := decodeJSON(r.Body, &req); err != nil {
@@ -31,17 +31,11 @@ func createTransaction(addTransaction func(context.Context, ledger.Transaction) 
 			return
 		}
 
-		created, err := addTransaction(r.Context(), req.ToDomain())
-		var invalid *ledger.ValidationError
-		switch {
-		case errors.As(err, &invalid):
-			writeError(w, http.StatusBadRequest, invalid.Error())
-		case errors.Is(err, ledger.ErrBudgetExceeded):
-			writeError(w, http.StatusConflict, ledger.ErrBudgetExceeded.Error())
-		case err != nil:
-			writeInternalError(w, "add transaction", err)
-		default:
-			WriteJSON(w, http.StatusCreated, NewTransactionResponse(created))
+		created, err := client.AddTransaction(r.Context(), req.toRPC())
+		if err != nil {
+			writeRPCError(w, r, "add transaction", err)
+			return
 		}
+		WriteJSON(w, http.StatusCreated, NewTransactionResponse(created))
 	}
 }

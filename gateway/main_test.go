@@ -8,13 +8,16 @@ import (
 	"testing"
 	"time"
 
-	ledger "ledger/app"
+	ledgerv1 "gateway/ledger/v1"
+
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
-type unusedService struct{ ledger.Service }
+type unusedClient struct{ ledgerv1.LedgerServiceClient }
 
 func TestServerJSONResponses(t *testing.T) {
-	handler := newHandler(unusedService{}, 2*time.Second)
+	handler := newHandler(unusedClient{}, 2*time.Second)
 	for _, tc := range []struct {
 		method string
 		path   string
@@ -43,20 +46,20 @@ func TestServerJSONResponses(t *testing.T) {
 	}
 }
 
-type blockingBudgetService struct {
-	ledger.Service
+type blockingBudgetClient struct {
+	ledgerv1.LedgerServiceClient
 	stopped chan error
 }
 
-func (s blockingBudgetService) ListBudgets(ctx context.Context) ([]ledger.Budget, error) {
+func (c blockingBudgetClient) ListBudgets(ctx context.Context, _ *emptypb.Empty, _ ...grpc.CallOption) (*ledgerv1.ListBudgetsResponse, error) {
 	<-ctx.Done()
-	s.stopped <- ctx.Err()
+	c.stopped <- ctx.Err()
 	return nil, ctx.Err()
 }
 
 func TestAPIRequestTimeout(t *testing.T) {
 	stopped := make(chan error, 1)
-	handler := newHandler(blockingBudgetService{stopped: stopped}, 20*time.Millisecond)
+	handler := newHandler(blockingBudgetClient{stopped: stopped}, 20*time.Millisecond)
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/budgets", nil))
 	if w.Code != http.StatusGatewayTimeout || w.Header().Get("Content-Type") != "application/json; charset=utf-8" ||

@@ -30,6 +30,10 @@ func main() {
 
 func run(from, to, listen string) error {
 	reportRequested := from != "" || to != ""
+	ctx := context.Background()
+	if !reportRequested && listen == "" {
+		return runGRPC(ctx)
+	}
 	if reportRequested && listen != "" {
 		return fmt.Errorf("use either -listen or -from and -to")
 	}
@@ -46,7 +50,6 @@ func run(from, to, listen string) error {
 		}
 	}
 
-	ctx := context.Background()
 	pool, err := db.Open(ctx)
 	if err != nil {
 		return fmt.Errorf("Ledger startup failed: %w", err)
@@ -74,9 +77,6 @@ func run(from, to, listen string) error {
 		}
 		log.Printf("Ledger report API listening on %s", listen)
 		return server.ListenAndServe()
-	}
-	if !reportRequested {
-		return nil
 	}
 	summary, err := reports.GetReportSummary(ctx, start, end)
 	if err != nil {

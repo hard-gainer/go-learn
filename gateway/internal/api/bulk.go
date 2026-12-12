@@ -3,17 +3,14 @@ package api
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 
-	ledger "ledger/app"
+	ledgerv1 "gateway/ledger/v1"
 )
 
 const (
@@ -32,7 +29,7 @@ type bulkFailure struct {
 	Error string `json:"error"`
 }
 
-func bulkTransactions(importTransactions func(context.Context, []ledger.Transaction, int) (ledger.ImportSummary, error)) http.HandlerFunc {
+func bulkTransactions(client ledgerv1.LedgerServiceClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		workers, err := importWorkerCount(r.URL.Query())
 		if err != nil {
@@ -51,7 +48,7 @@ func bulkTransactions(importTransactions func(context.Context, []ledger.Transact
 		}
 
 		response := bulkResponse{Errors: make([]bulkFailure, 0)}
-		transactions := make([]ledger.Transaction, 0, len(items))
+		transactions := make([]*ledgerv1.CreateTransactionRequest, 0, len(items))
 		originalIndexes := make([]int, 0, len(items))
 		ctx := r.Context()
 		for index, item := range items {
@@ -68,25 +65,27 @@ func bulkTransactions(importTransactions func(context.Context, []ledger.Transact
 				response.Errors = append(response.Errors, bulkFailure{Index: index, Error: "invalid JSON: " + err.Error()})
 				continue
 			}
-			transactions = append(transactions, request.ToDomain())
+			transactions = append(transactions, request.toRPC())
 			originalIndexes = append(originalIndexes, index)
 		}
 
-		summary, err := importTransactions(ctx, transactions, workers)
-		switch {
-		case ctx.Err() != nil, errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-			writeTimeoutError(w)
-			return
-		case err != nil:
-			writeInternalError(w, "import transactions", err)
+		summary, err := client.ImportTransactions(ctx, &ledgerv1.ImportTransactionsRequest{
+			Transactions: transactions, WorkerCount: int32(workers),
+		})
+		if err != nil {
+			writeRPCError(w, r, "import transactions", err)
 			return
 		}
 
-		response.Accepted = summary.Accepted
-		response.Rejected = int64(len(response.Errors)) + summary.Rejected
-		for _, failure := range summary.Errors {
-			index := originalIndexes[failure.Index]
-			response.Errors = append(response.Errors, bulkFailure{Index: index, Error: importFailureMessage(index, failure.Err)})
+		response.Accepted = summary.GetAccepted()
+		response.Rejected = int64(len(response.Errors)) + summary.GetRejected()
+		for _, failure := range summary.GetErrors() {
+			index := failure.GetIndex()
+			if index < 0 || index >= int64(len(originalIndexes)) {
+				writeInternalError(w, "import transactions", fmt.Errorf("Ledger returned invalid import index %d", index))
+				return
+			}
+			response.Errors = append(response.Errors, bulkFailure{Index: originalIndexes[index], Error: failure.GetError()})
 		}
 		slices.SortFunc(response.Errors, func(a, b bulkFailure) int { return cmp.Compare(a.Index, b.Index) })
 		WriteJSON(w, http.StatusOK, response)
@@ -102,17 +101,4 @@ func importWorkerCount(query url.Values) (int, error) {
 		return 0, fmt.Errorf("workers must be an integer from 1 to %d", maxImportWorkers)
 	}
 	return workers, nil
-}
-
-func importFailureMessage(index int, err error) string {
-	var invalid *ledger.ValidationError
-	switch {
-	case errors.As(err, &invalid):
-		return invalid.Error()
-	case errors.Is(err, ledger.ErrBudgetExceeded):
-		return ledger.ErrBudgetExceeded.Error()
-	default:
-		log.Printf("import transaction at index %d: %v", index, err)
-		return "internal server error"
-	}
 }
