@@ -1,29 +1,29 @@
 package api
 
 import (
-	"context"
-	"errors"
 	"net/http"
 
-	ledger "ledger/app"
+	ledgerv1 "gateway/ledger/v1"
+
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
-func listBudgets(list func(context.Context) ([]ledger.Budget, error)) http.HandlerFunc {
+func listBudgets(client ledgerv1.LedgerServiceClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		budgets, err := list(r.Context())
+		result, err := client.ListBudgets(r.Context(), &emptypb.Empty{})
 		if err != nil {
-			writeInternalError(w, "list budgets", err)
+			writeRPCError(w, r, "list budgets", err)
 			return
 		}
-		response := make([]BudgetResponse, 0, len(budgets))
-		for _, budget := range budgets {
+		response := make([]BudgetResponse, 0, len(result.GetBudgets()))
+		for _, budget := range result.GetBudgets() {
 			response = append(response, NewBudgetResponse(budget))
 		}
 		WriteJSON(w, http.StatusOK, response)
 	}
 }
 
-func createBudget(setBudget func(context.Context, ledger.Budget) error) http.HandlerFunc {
+func createBudget(client ledgerv1.LedgerServiceClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req CreateBudgetRequest
 		if err := decodeJSON(r.Body, &req); err != nil {
@@ -31,16 +31,11 @@ func createBudget(setBudget func(context.Context, ledger.Budget) error) http.Han
 			return
 		}
 
-		budget := req.ToDomain()
-		err := setBudget(r.Context(), budget)
-		var invalid *ledger.ValidationError
-		switch {
-		case errors.As(err, &invalid):
-			writeError(w, http.StatusBadRequest, invalid.Error())
-		case err != nil:
-			writeInternalError(w, "set budget", err)
-		default:
-			WriteJSON(w, http.StatusCreated, NewBudgetResponse(budget))
+		budget, err := client.SetBudget(r.Context(), req.toRPC())
+		if err != nil {
+			writeRPCError(w, r, "set budget", err)
+			return
 		}
+		WriteJSON(w, http.StatusCreated, NewBudgetResponse(budget))
 	}
 }

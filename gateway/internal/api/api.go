@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	ledger "ledger/app"
+	ledgerv1 "gateway/ledger/v1"
 )
 
 type CreateTransactionRequest struct {
@@ -59,49 +59,49 @@ type BudgetResponse struct {
 	Limit    float64 `json:"limit"`
 }
 
-func (req CreateTransactionRequest) ToDomain() ledger.Transaction {
-	return ledger.Transaction{
+func (req CreateTransactionRequest) toRPC() *ledgerv1.CreateTransactionRequest {
+	return &ledgerv1.CreateTransactionRequest{
 		Amount:      req.Amount,
 		Category:    req.Category,
 		Description: req.Description,
-		Date:        req.Date,
+		Date:        req.Date.Format(time.DateOnly),
 	}
 }
 
-func NewTransactionResponse(tx ledger.Transaction) TransactionResponse {
+func NewTransactionResponse(tx *ledgerv1.Transaction) TransactionResponse {
 	return TransactionResponse{
-		ID:          tx.ID,
-		Amount:      tx.Amount,
-		Category:    tx.Category,
-		Description: tx.Description,
-		Date:        tx.Date,
+		ID:          int(tx.GetId()),
+		Amount:      tx.GetAmount(),
+		Category:    tx.GetCategory(),
+		Description: tx.GetDescription(),
+		Date:        tx.GetDate().AsTime(),
 	}
 }
 
-func (req CreateBudgetRequest) ToDomain() ledger.Budget {
-	return ledger.Budget{
+func (req CreateBudgetRequest) toRPC() *ledgerv1.CreateBudgetRequest {
+	return &ledgerv1.CreateBudgetRequest{
 		Category: req.Category,
 		Limit:    req.Limit,
 	}
 }
 
-func NewBudgetResponse(budget ledger.Budget) BudgetResponse {
+func NewBudgetResponse(budget *ledgerv1.Budget) BudgetResponse {
 	return BudgetResponse{
-		Category: budget.Category,
-		Limit:    budget.Limit,
+		Category: budget.GetCategory(),
+		Limit:    budget.GetLimit(),
 	}
 }
 
-func RegisterRoutes(mux *http.ServeMux, svc ledger.Service) {
+func RegisterRoutes(mux *http.ServeMux, client ledgerv1.LedgerServiceClient) {
 	const prefix = "/api"
 
-	mux.HandleFunc("GET "+prefix+"/transactions", listTransactions(svc.ListTransactions))
-	mux.HandleFunc("POST "+prefix+"/transactions", createTransaction(svc.AddTransaction))
-	mux.HandleFunc("POST "+prefix+"/transactions/bulk", bulkTransactions(svc.ImportTransactions))
-	mux.HandleFunc("GET "+prefix+"/budgets", listBudgets(svc.ListBudgets))
-	mux.HandleFunc("POST "+prefix+"/budgets", createBudget(svc.SetBudget))
+	mux.HandleFunc("GET "+prefix+"/transactions", listTransactions(client))
+	mux.HandleFunc("POST "+prefix+"/transactions", createTransaction(client))
+	mux.HandleFunc("POST "+prefix+"/transactions/bulk", bulkTransactions(client))
+	mux.HandleFunc("GET "+prefix+"/budgets", listBudgets(client))
+	mux.HandleFunc("POST "+prefix+"/budgets", createBudget(client))
 	mux.HandleFunc("PUT "+prefix+"/budgets/{category}", notImplemented)
-	mux.HandleFunc("GET "+prefix+"/reports/summary", reportSummary(svc.GetReportSummary))
+	mux.HandleFunc("GET "+prefix+"/reports/summary", reportSummary(client))
 }
 
 func notImplemented(w http.ResponseWriter, _ *http.Request) {
