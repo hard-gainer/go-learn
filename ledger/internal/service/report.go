@@ -22,38 +22,38 @@ func (s *ledger) GetReportSummary(ctx context.Context, from, to time.Time) ([]do
 		}
 	}()
 
-	categories, err := s.expenses.ListExpenseCategories(ctx, from, to)
+	work, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	categories, err := s.expenses.ListExpenseCategories(work, from, to)
+	if err := work.Err(); err != nil {
+		return nil, err
+	}
 	if err != nil {
 		return nil, err
 	}
 
 	totals := make([]domain.CategoryTotal, len(categories))
-	queryErrors := make([]error, len(categories))
 	var wg sync.WaitGroup
 	for i, category := range categories {
-		if ctx.Err() != nil {
+		if work.Err() != nil {
 			break
 		}
 		wg.Go(func() {
-			if ctx.Err() != nil {
+			if work.Err() != nil {
 				return
 			}
-			total, err := s.expenses.SumExpensesForPeriod(ctx, category, from, to)
+			total, err := s.expenses.SumExpensesForPeriod(work, category, from, to)
 			if err != nil {
-				queryErrors[i] = err
+				cancel(err)
 				return
 			}
 			totals[i] = domain.CategoryTotal{Category: category, Total: total}
 		})
 	}
 	wg.Wait()
-	if err := ctx.Err(); err != nil {
+	if err := context.Cause(work); err != nil {
 		return nil, err
-	}
-	for _, err := range queryErrors {
-		if err != nil {
-			return nil, err
-		}
 	}
 	return totals, nil
 }
