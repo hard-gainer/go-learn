@@ -14,6 +14,60 @@
 
 При старте Gateway вызывает `ledger/app.New(ctx)`. Фабрика проверяет подключение через `PingContext`, собирает репозитории и возвращает `Service`, функцию закрытия пула и ошибку. Gateway передаёт сервис HTTP-обработчикам и откладывает вызов функции закрытия через `defer`. Миграции применяются отдельно перед запуском.
 
+## Запуск через Docker Compose
+
+Compose запускает Gateway и PostgreSQL. Gateway использует Ledger как Go-модуль. Дополнительный контекст сборки `ledger` передаёт его исходники для локальной зависимости `replace ledger => ../ledger`. Образ Ledger можно собрать отдельно.
+
+Выполните из корня репозитория.
+
+1. Запустите PostgreSQL и дождитесь статуса `healthy`.
+
+   ```bash
+   docker compose up -d --wait db
+   docker compose ps
+   ```
+
+2. Установите Goose и примените миграции с хоста через опубликованный порт PostgreSQL. Контейнер Gateway подключается к той же базе `cashcraft` по имени `db`.
+
+   ```bash
+   GOBIN="$PWD/ledger/.bin" go install github.com/pressly/goose/v3/cmd/goose@v3.30.1
+   DATABASE_URL='postgres://postgres:postgres@localhost:5432/cashcraft?sslmode=disable' make migrate-up
+   ```
+
+3. Соберите и запустите Gateway.
+
+   ```bash
+   docker compose up -d --build --wait gateway
+   docker compose ps
+   ```
+
+4. Проверьте `/ping` внутри контейнера и с хоста. Оба запроса возвращают `"pong"`.
+
+   ```bash
+   docker compose exec gateway wget -qO- http://localhost:8080/ping
+   curl -i http://localhost:8080/ping
+   ```
+
+   Для остальных маршрутов используйте примеры запросов к [бюджетам и транзакциям](#проверка-через-curl), [сводке расходов](#сводка-расходов-в-gateway) и [пакетному импорту](#пакетный-импорт-транзакций).
+
+### Сборка образов вручную
+
+```bash
+docker build --build-context ledger=./ledger -t go-learn-gateway ./gateway
+docker build -t go-learn-ledger ./ledger
+```
+
+Чтобы проверить образ Gateway через `docker run`, оставьте PostgreSQL из Compose запущенным и примените миграции по шагам выше. Освободите порт `8080`, остановив Compose-сервис `gateway`, если он уже запущен.
+
+```bash
+docker compose stop gateway
+docker run --rm --network go-learn_default -p 8080:8080 \
+  -e DATABASE_URL='postgres://postgres:postgres@db:5432/cashcraft?sslmode=disable' \
+  go-learn-gateway
+```
+
+В другом терминале выполните `curl -i http://localhost:8080/ping`.
+
 ## Запуск Gateway
 
 Выполните из корня репозитория.
