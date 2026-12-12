@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	ledger "ledger/app"
 )
@@ -12,7 +13,7 @@ import (
 type unusedService struct{ ledger.Service }
 
 func TestServerJSONResponses(t *testing.T) {
-	handler := newHandler(unusedService{})
+	handler := newHandler(unusedService{}, 2*time.Second)
 	for _, tc := range []struct {
 		method string
 		path   string

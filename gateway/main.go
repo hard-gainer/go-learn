@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"gateway/internal/api"
@@ -26,19 +27,35 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	timeout, err := requestTimeoutFromEnv()
+	if err != nil {
+		return err
+	}
 	svc, closeFn, err := ledger.New(ctx)
 	if err != nil {
 		return fmt.Errorf("Gateway Ledger initialization failed: %w", err)
 	}
 	defer closeFn()
-	return http.ListenAndServe(":8080", newHandler(svc))
+	return http.ListenAndServe(":8080", newHandler(svc, timeout))
 }
 
-func newHandler(svc ledger.Service) http.Handler {
+func requestTimeoutFromEnv() (time.Duration, error) {
+	value := os.Getenv("REQUEST_TIMEOUT")
+	if value == "" {
+		return 2 * time.Second, nil
+	}
+	timeout, err := time.ParseDuration(value)
+	if err != nil || timeout <= 0 {
+		return 0, fmt.Errorf("REQUEST_TIMEOUT must be a positive duration, for example 2s")
+	}
+	return timeout, nil
+}
+
+func newHandler(svc ledger.Service, timeout time.Duration) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ping", handlePing)
 	api.RegisterRoutes(mux, svc)
-	return logRequests(api.JSONResponses(mux))
+	return logRequests(api.RequestTimeout(api.JSONResponses(mux), timeout))
 }
 
 func logRequests(next http.Handler) http.Handler {
