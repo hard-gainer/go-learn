@@ -3,7 +3,6 @@ package report
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log"
 	"time"
 
@@ -13,10 +12,8 @@ import (
 
 const summaryTTL = 30 * time.Second
 
-var errInvalidRange = errors.New("report start date must not be after end date")
-
 type expenseSummarizer interface {
-	SummarizeExpenses(ctx context.Context, from, to time.Time) ([]domain.CategoryTotal, error)
+	GetReportSummary(ctx context.Context, from, to time.Time) ([]domain.CategoryTotal, error)
 }
 
 type Service struct {
@@ -34,15 +31,15 @@ func (s *Service) GetReportSummary(ctx context.Context, from, to time.Time) ([]d
 }
 
 func (s *Service) getSummary(ctx context.Context, from, to time.Time) ([]domain.CategoryTotal, string, error) {
-	start, end := from.Format(time.DateOnly), to.Format(time.DateOnly)
-	if start > end {
-		return nil, "", errInvalidRange
+	if err := domain.ValidateReportRange(from, to); err != nil {
+		return nil, "", err
 	}
 
 	if s.redis == nil {
-		summary, err := s.store.SummarizeExpenses(ctx, from, to)
+		summary, err := s.store.GetReportSummary(ctx, from, to)
 		return summary, "BYPASS", err
 	}
+	start, end := from.Format(time.DateOnly), to.Format(time.DateOnly)
 	key := "report:summary:" + start + ":" + end
 	if data, err := s.redis.Get(ctx, key); err != nil {
 		log.Printf("read report cache: %v", err)
@@ -55,7 +52,7 @@ func (s *Service) getSummary(ctx context.Context, from, to time.Time) ([]domain.
 		}
 	}
 
-	summary, err := s.store.SummarizeExpenses(ctx, from, to)
+	summary, err := s.store.GetReportSummary(ctx, from, to)
 	if err != nil {
 		return nil, "", err
 	}

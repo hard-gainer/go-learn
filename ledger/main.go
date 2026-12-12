@@ -14,6 +14,7 @@ import (
 	"ledger/internal/db"
 	"ledger/internal/report"
 	"ledger/internal/repository/pg"
+	"ledger/internal/service"
 )
 
 func main() {
@@ -61,7 +62,8 @@ func run(from, to, listen string) error {
 		log.Print("Ledger connected to Redis")
 	}
 
-	reports := report.New(pg.New(pool), redis)
+	repository := pg.New(pool)
+	reports := report.New(service.New(repository, repository, repository), redis)
 	if listen != "" {
 		mux := http.NewServeMux()
 		mux.HandleFunc("GET /api/reports/summary", reports.ServeSummary)
