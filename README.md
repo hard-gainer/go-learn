@@ -7,7 +7,7 @@
 | Каталог | Ответственность |
 | --- | --- |
 | `ledger/internal/domain` | Бюджеты и транзакции, валидация сущностей, интерфейсы репозиториев |
-| `ledger/internal/service` | Операции с бюджетами и транзакциями, проверка лимита перед записью расхода |
+| `ledger/internal/service` | Операции с бюджетами и транзакциями, проверка лимита и параллельный расчёт сводки |
 | `ledger/internal/repository/pg` | SQL-запросы PostgreSQL и атомарные операции записи по категории |
 | `ledger/app`, `ledger/internal/db` | Фабрика сервиса, настройки подключения из окружения и управление пулом PostgreSQL |
 | `gateway/internal/api` | HTTP-маршруты, DTO и преобразование ошибок сервиса в ответы API |
@@ -45,13 +45,13 @@ make migrate-up
 make migrate-down
 ```
 
-Применяйте миграции перед первым запуском Ledger и после каждого изменения схемы. После успешного `make migrate-up` запустите Ledger из того же терминала, чтобы он получил `DATABASE_URL`.
+Применяйте миграции перед первым запуском и после каждого изменения схемы. После успешного `make migrate-up` запустите Gateway из того же терминала, чтобы он получил `DATABASE_URL`.
 
 ```bash
-go -C ledger run .
+go -C gateway run .
 ```
 
-При успешном подключении Ledger выведет `Ledger connected to PostgreSQL`. Затем запустите Gateway командой `go -C gateway run .` с той же `DATABASE_URL` и проверьте HTTP-эндпоинты.
+Отдельный процесс Ledger для CLI и кешируемого HTTP-отчёта использует ту же `DATABASE_URL`.
 
 Если `DATABASE_URL` не задана, Ledger собирает адрес из `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS` и `DB_NAME`. Значения по умолчанию для локальной разработки — `localhost`, `5432`, `postgres`, `postgres` и `cashapp` соответственно, с `sslmode=disable`.
 
@@ -77,7 +77,7 @@ go -C ledger test -v ./...
 go -C gateway test -v ./...
 ```
 
-Покрытие операторов в Gateway и Ledger с тестовыми PostgreSQL и Redis составляет **74,7%**. Чтобы получить общий профиль покрытия и HTML-отчёт, выполните из корня репозитория следующее.
+Покрытие операторов в Gateway и Ledger с тестовыми PostgreSQL и Redis составляет **75,8%**. Чтобы получить общий профиль покрытия и HTML-отчёт, выполните из корня репозитория следующее.
 
 ```bash
 (
@@ -104,8 +104,27 @@ go -C gateway test -v ./...
 | `GET /api/budgets` | `200 OK` и массив бюджетов по категориям |
 | `POST /api/budgets` | `201 Created` и сохранённый бюджет. Для существующей категории запрос заменяет лимит |
 | `PUT /api/budgets/{category}` | Зарезервированный маршрут, который возвращает `501 Not Implemented` |
+| `GET /api/reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD` | `200 OK` и объект с суммами расходов по категориям за период |
 
 Ответы API имеют заголовок `Content-Type: application/json; charset=utf-8`. Ошибки возвращаются в формате `{"error":"описание"}`. Некорректный JSON или ошибка валидации дают `400 Bad Request`, превышение бюджета даёт `409 Conflict`, внутренняя ошибка даёт `500 Internal Server Error`.
+
+## Сводка расходов в Gateway
+
+Обе даты обязательны и входят в период. Пустой период возвращает `{}`. Некорректная дата или `from` позже `to` дают `400 Bad Request` с описанием ошибки.
+
+```bash
+curl -i 'http://localhost:8080/api/reports/summary?from=2025-09-01&to=2025-09-30'
+```
+
+```json
+{"Еда": 450, "Транспорт": 789}
+```
+
+Ledger считает суммы по категориям параллельно и каждые 400 мс пишет в лог `report summary in progress`, пока идёт расчёт.
+
+## Таймауты запросов
+
+Gateway даёт каждому запросу 2 секунды. Положительную длительность можно задать переменной `REQUEST_TIMEOUT` при запуске, например `REQUEST_TIMEOUT=50ms go -C gateway run .`. При превышении таймаута Gateway возвращает `504 Gateway Timeout` с телом `{"error":"request timed out or was canceled"}`. Контекст запроса отменяет расчёт и SQL-запросы. В логе Ledger при отмене сводки появляются `report summary heartbeat stopped` и `report summary canceled`.
 
 ## Проверка через cURL
 
