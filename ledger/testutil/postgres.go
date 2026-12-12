@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"ledger/app"
-	"ledger/core"
 	"ledger/internal/repository/pg"
 	"ledger/internal/service"
 
@@ -62,9 +61,4 @@ func NewPostgres(t *testing.T, migrationPath string) *sql.DB {
 	pool := stdlib.OpenDB(*config)
 	t.Cleanup(func() { _ = pool.Close() })
 	return pool
-}
-
-func NewStorage(t *testing.T, migrationPath string) *core.Storage {
-	t.Helper()
-	return core.NewStorage(NewPostgres(t, migrationPath))
 }

@@ -7,29 +7,33 @@ import (
 	"log"
 	"time"
 
-	"ledger/core"
 	"ledger/internal/cache"
+	"ledger/internal/domain"
 )
 
 const summaryTTL = 30 * time.Second
 
 var errInvalidRange = errors.New("report start date must not be after end date")
 
+type expenseSummarizer interface {
+	SummarizeExpenses(ctx context.Context, from, to time.Time) ([]domain.CategoryTotal, error)
+}
+
 type Service struct {
-	store *core.Storage
+	store expenseSummarizer
 	redis *cache.Redis
 }
 
-func New(store *core.Storage, redis *cache.Redis) *Service {
+func New(store expenseSummarizer, redis *cache.Redis) *Service {
 	return &Service{store: store, redis: redis}
 }
 
-func (s *Service) GetReportSummary(ctx context.Context, from, to time.Time) ([]core.CategoryTotal, error) {
+func (s *Service) GetReportSummary(ctx context.Context, from, to time.Time) ([]domain.CategoryTotal, error) {
 	summary, _, err := s.getSummary(ctx, from, to)
 	return summary, err
 }
 
-func (s *Service) getSummary(ctx context.Context, from, to time.Time) ([]core.CategoryTotal, string, error) {
+func (s *Service) getSummary(ctx context.Context, from, to time.Time) ([]domain.CategoryTotal, string, error) {
 	start, end := from.Format(time.DateOnly), to.Format(time.DateOnly)
 	if start > end {
 		return nil, "", errInvalidRange
@@ -43,7 +47,7 @@ func (s *Service) getSummary(ctx context.Context, from, to time.Time) ([]core.Ca
 	if data, err := s.redis.Get(ctx, key); err != nil {
 		log.Printf("read report cache: %v", err)
 	} else if data != nil {
-		var cached []core.CategoryTotal
+		var cached []domain.CategoryTotal
 		if err := json.Unmarshal(data, &cached); err != nil {
 			log.Printf("decode report cache: %v", err)
 		} else if cached != nil {

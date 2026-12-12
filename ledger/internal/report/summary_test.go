@@ -7,8 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"ledger/core"
 	"ledger/internal/cache"
+	"ledger/internal/domain"
+	"ledger/internal/repository/pg"
 	"ledger/testutil"
 
 	"github.com/redis/go-redis/v9"
@@ -29,7 +30,7 @@ func TestGetReportSummaryRedis(t *testing.T) {
 		t.Skip("set TEST_REDIS_ADDR to run Redis integration tests")
 	}
 	t.Setenv("REDIS_ADDR", addr)
-	store := testutil.NewStorage(t, "../../migrations/00001_create_budgets_and_expenses.up.sql")
+	store := pg.New(testutil.NewPostgres(t, "../../migrations/00001_create_budgets_and_expenses.up.sql"))
 	ctx := t.Context()
 	client, err := cache.Open(ctx)
 	if err != nil {
@@ -50,14 +51,14 @@ func TestGetReportSummaryRedis(t *testing.T) {
 	to := from.AddDate(0, 0, 1)
 	add := func(category string, amount float64, date time.Time) {
 		t.Helper()
-		if _, err := store.AddTransaction(core.Transaction{
+		if _, err := store.InsertTransaction(ctx, domain.Transaction{
 			Amount: amount, Category: category, Description: "test expense", Date: date,
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	reports := New(store, client)
-	check := func(want []core.CategoryTotal) {
+	check := func(want []domain.CategoryTotal) {
 		t.Helper()
 		got, err := reports.GetReportSummary(ctx, from, to)
 		if err != nil || !slices.Equal(got, want) {
@@ -69,7 +70,7 @@ func TestGetReportSummaryRedis(t *testing.T) {
 	add("food", 2, to)
 	add("travel", 8, to)
 	add("food", 50, to.AddDate(0, 0, 1))
-	initial := []core.CategoryTotal{{Category: "food", Total: 3.25}, {Category: "travel", Total: 8}}
+	initial := []domain.CategoryTotal{{Category: "food", Total: 3.25}, {Category: "travel", Total: 8}}
 	check(initial)
 	if ttl, err := inspect.PTTL(ctx, key).Result(); err != nil || ttl <= 0 || ttl > summaryTTL {
 		t.Fatalf("cache TTL = %s, error = %v", ttl, err)
@@ -81,7 +82,7 @@ func TestGetReportSummaryRedis(t *testing.T) {
 	if err := inspect.Expire(ctx, key, 0).Err(); err != nil {
 		t.Fatal(err)
 	}
-	updated := []core.CategoryTotal{{Category: "food", Total: 7.25}, {Category: "travel", Total: 8}}
+	updated := []domain.CategoryTotal{{Category: "food", Total: 7.25}, {Category: "travel", Total: 8}}
 	check(updated)
 
 	if err := inspect.Set(ctx, key, "invalid JSON", summaryTTL).Err(); err != nil {
@@ -93,5 +94,5 @@ func TestGetReportSummaryRedis(t *testing.T) {
 		t.Fatal(err)
 	}
 	add("food", 1, from)
-	check([]core.CategoryTotal{{Category: "food", Total: 8.25}, {Category: "travel", Total: 8}})
+	check([]domain.CategoryTotal{{Category: "food", Total: 8.25}, {Category: "travel", Total: 8}})
 }
