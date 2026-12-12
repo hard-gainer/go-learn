@@ -22,7 +22,7 @@ func NewStorage(conn *sql.DB) *Storage {
 }
 
 func OpenStorage() (*Storage, error) {
-	conn, err := db.Open()
+	conn, err := db.Open(context.Background())
 	if err != nil {
 		return nil, err
 	}
