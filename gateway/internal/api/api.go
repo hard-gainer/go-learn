@@ -97,6 +97,7 @@ func RegisterRoutes(mux *http.ServeMux, svc ledger.Service) {
 
 	mux.HandleFunc("GET "+prefix+"/transactions", listTransactions(svc.ListTransactions))
 	mux.HandleFunc("POST "+prefix+"/transactions", createTransaction(svc.AddTransaction))
+	mux.HandleFunc("POST "+prefix+"/transactions/bulk", bulkTransactions(svc.ImportTransactions))
 	mux.HandleFunc("GET "+prefix+"/budgets", listBudgets(svc.ListBudgets))
 	mux.HandleFunc("POST "+prefix+"/budgets", createBudget(svc.SetBudget))
 	mux.HandleFunc("PUT "+prefix+"/budgets/{category}", notImplemented)
