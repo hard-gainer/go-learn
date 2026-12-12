@@ -91,6 +91,25 @@ func TestServiceBudgetLimit(t *testing.T) {
 	}
 }
 
+func TestServiceBudgetLimitUsesPersistedPrecision(t *testing.T) {
+	svc := testutil.NewService(t, testMigration)
+	ctx := t.Context()
+	if err := svc.SetBudget(ctx, ledger.Budget{Category: "food", Limit: 0.30}); err != nil {
+		t.Fatal(err)
+	}
+	tx := ledger.Transaction{Category: "food", Description: "test expense", Date: time.Now()}
+	for _, amount := range []float64{0.095, 0.20} {
+		tx.Amount = amount
+		if _, err := svc.AddTransaction(ctx, tx); err != nil {
+			t.Fatalf("transaction for %v within the budget: %v", amount, err)
+		}
+	}
+	tx.Amount = 0.005
+	if _, err := svc.AddTransaction(ctx, tx); !errors.Is(err, ledger.ErrBudgetExceeded) {
+		t.Fatalf("adding %v above the limit: error = %v, want ErrBudgetExceeded", tx.Amount, err)
+	}
+}
+
 func TestServiceUpsertsBudgets(t *testing.T) {
 	svc := testutil.NewService(t, testMigration)
 	ctx := t.Context()
