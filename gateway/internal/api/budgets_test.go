@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	ledger "ledger/core"
+	ledger "ledger/app"
 )
 
 func TestListBudgets(t *testing.T) {
-	store := newTestStorage(t)
+	svc := newTestService(t)
 	mux := http.NewServeMux()
-	RegisterRoutes(mux, store)
+	RegisterRoutes(mux, svc)
 
 	check := func(want string) {
 		t.Helper()
@@ -25,8 +25,8 @@ func TestListBudgets(t *testing.T) {
 	}
 
 	check("[]")
-	setTestBudget(t, store, ledger.Budget{Category: "travel", Limit: 5000})
-	setTestBudget(t, store, ledger.Budget{Category: "food", Limit: 2500})
+	setTestBudget(t, svc, ledger.Budget{Category: "travel", Limit: 5000})
+	setTestBudget(t, svc, ledger.Budget{Category: "food", Limit: 2500})
 	check(`[{"category":"food","limit":2500},{"category":"travel","limit":5000}]`)
 }
 
@@ -48,9 +48,9 @@ func TestCreateBudget(t *testing.T) {
 		{"zero_limit", `{"category":"food","limit":0}`, "limit must be a positive number"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := newTestStorage(t)
+			svc := newTestService(t)
 			mux := http.NewServeMux()
-			RegisterRoutes(mux, store)
+			RegisterRoutes(mux, svc)
 
 			w := post(mux, tc.body)
 			var body map[string]string
@@ -59,7 +59,7 @@ func TestCreateBudget(t *testing.T) {
 				err != nil || len(body) != 1 || !strings.HasPrefix(body["error"], tc.wantError) {
 				t.Fatalf("status = %d, headers = %v, body = %s, decode error = %v", w.Code, w.Header(), w.Body, err)
 			}
-			if budgets, err := store.ListBudgets(); err != nil || len(budgets) != 0 {
+			if budgets, err := svc.ListBudgets(t.Context()); err != nil || len(budgets) != 0 {
 				t.Fatalf("budgets after invalid request = %v, error = %v", budgets, err)
 			}
 		})
@@ -67,7 +67,7 @@ func TestCreateBudget(t *testing.T) {
 
 	t.Run("created_and_listed", func(t *testing.T) {
 		mux := http.NewServeMux()
-		RegisterRoutes(mux, newTestStorage(t))
+		RegisterRoutes(mux, newTestService(t))
 
 		const budget = `{"category":"food","limit":2500}`
 		w := post(mux, budget)

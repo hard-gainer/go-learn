@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,25 +9,25 @@ import (
 	"strings"
 	"testing"
 
-	ledger "ledger/core"
+	ledger "ledger/app"
 	"ledger/testutil"
 )
 
-func newTestStorage(t *testing.T) *ledger.Storage {
+func newTestService(t *testing.T) ledger.Service {
 	t.Helper()
-	return testutil.NewStorage(t, "../../../ledger/migrations/00001_create_budgets_and_expenses.up.sql")
+	return testutil.NewService(t, "../../../ledger/migrations/00001_create_budgets_and_expenses.up.sql")
 }
 
-func setTestBudget(t *testing.T, store *ledger.Storage, budget ledger.Budget) {
+func setTestBudget(t *testing.T, svc ledger.Service, budget ledger.Budget) {
 	t.Helper()
-	if err := store.SetBudget(budget); err != nil {
+	if err := svc.SetBudget(t.Context(), budget); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func storedTransactions(t *testing.T, store *ledger.Storage) []ledger.Transaction {
+func storedTransactions(t *testing.T, svc ledger.Service) []ledger.Transaction {
 	t.Helper()
-	transactions, err := store.ListTransactions()
+	transactions, err := svc.ListTransactions(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func TestBudgetAndTransactionFlow(t *testing.T) {
 	setup := func(t *testing.T) http.Handler {
 		t.Helper()
 		mux := http.NewServeMux()
-		RegisterRoutes(mux, newTestStorage(t))
+		RegisterRoutes(mux, newTestService(t))
 		if got := request(t, mux, http.MethodPost, "/api/budgets", budget, http.StatusCreated); got != budget {
 			t.Fatalf("created budget = %s, want %s", got, budget)
 		}
@@ -107,11 +108,11 @@ func TestReadAndBudgetStorageErrors(t *testing.T) {
 		handler http.HandlerFunc
 	}{
 		{"list budgets", http.MethodGet, "/api/budgets", "",
-			listBudgets(func() ([]ledger.Budget, error) { return nil, storageErr })},
+			listBudgets(func(context.Context) ([]ledger.Budget, error) { return nil, storageErr })},
 		{"set budget", http.MethodPost, "/api/budgets", `{"category":"food","limit":100}`,
-			createBudget(func(ledger.Budget) error { return storageErr })},
+			createBudget(func(context.Context, ledger.Budget) error { return storageErr })},
 		{"list transactions", http.MethodGet, "/api/transactions", "",
-			listTransactions(func() ([]ledger.Transaction, error) { return nil, storageErr })},
+			listTransactions(func(context.Context) ([]ledger.Transaction, error) { return nil, storageErr })},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

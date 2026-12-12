@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,14 +9,14 @@ import (
 	"strings"
 	"testing"
 
-	ledger "ledger/core"
+	ledger "ledger/app"
 )
 
 const validTransaction = `{"amount":3000,"category":"food","description":"lunch","date":"2026-11-22T10:00:00Z"}`
 
 func TestListTransactions(t *testing.T) {
 	mux := http.NewServeMux()
-	RegisterRoutes(mux, newTestStorage(t))
+	RegisterRoutes(mux, newTestService(t))
 
 	get := func() string {
 		t.Helper()
@@ -62,10 +63,10 @@ func TestCreateTransaction(t *testing.T) {
 		{"budget exceeded", validTransaction, http.StatusConflict, "budget exceeded"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := newTestStorage(t)
-			setTestBudget(t, store, ledger.Budget{Category: "food", Limit: 5000})
+			svc := newTestService(t)
+			setTestBudget(t, svc, ledger.Budget{Category: "food", Limit: 5000})
 			mux := http.NewServeMux()
-			RegisterRoutes(mux, store)
+			RegisterRoutes(mux, svc)
 
 			if tc.wantStatus == http.StatusConflict {
 				first := postTransaction(mux, validTransaction)
@@ -73,7 +74,7 @@ func TestCreateTransaction(t *testing.T) {
 					t.Fatalf("initial transaction: status = %d, body = %s", first.Code, first.Body)
 				}
 			}
-			before := len(storedTransactions(t, store))
+			before := len(storedTransactions(t, svc))
 			w := postTransaction(mux, tc.body)
 			if w.Code != tc.wantStatus || w.Header().Get("Content-Type") != "application/json; charset=utf-8" {
 				t.Fatalf("status = %d, headers = %v, body = %s", w.Code, w.Header(), w.Body)
@@ -83,7 +84,7 @@ func TestCreateTransaction(t *testing.T) {
 				if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || !strings.HasPrefix(body["error"], tc.wantError) {
 					t.Fatalf("body = %s, decode error = %v", w.Body, err)
 				}
-				if got := len(storedTransactions(t, store)); got != before {
+				if got := len(storedTransactions(t, svc)); got != before {
 					t.Fatalf("stored transactions = %d, want %d", got, before)
 				}
 				return
@@ -92,7 +93,7 @@ func TestCreateTransaction(t *testing.T) {
 			if err := json.Unmarshal(w.Body.Bytes(), &tx); err != nil || tx.ID != 1 || tx.Amount != 3000 || tx.Category != "food" || tx.Description != "lunch" || tx.Date.IsZero() {
 				t.Fatalf("transaction = %+v, decode error = %v", tx, err)
 			}
-			if got := len(storedTransactions(t, store)); got != before+1 {
+			if got := len(storedTransactions(t, svc)); got != before+1 {
 				t.Fatalf("stored transactions = %d, want %d", got, before+1)
 			}
 		})
@@ -102,7 +103,7 @@ func TestCreateTransaction(t *testing.T) {
 func TestCreateTransactionUnexpectedError(t *testing.T) {
 	t.Parallel()
 
-	handler := createTransaction(func(ledger.Transaction) (ledger.Transaction, error) {
+	handler := createTransaction(func(context.Context, ledger.Transaction) (ledger.Transaction, error) {
 		return ledger.Transaction{}, errors.New("unexpected storage error")
 	})
 	w := postTransaction(handler, validTransaction)
@@ -112,10 +113,10 @@ func TestCreateTransactionUnexpectedError(t *testing.T) {
 }
 
 func TestConcurrentTransactionsRespectBudget(t *testing.T) {
-	store := newTestStorage(t)
-	setTestBudget(t, store, ledger.Budget{Category: "food", Limit: 5000})
+	svc := newTestService(t)
+	setTestBudget(t, svc, ledger.Budget{Category: "food", Limit: 5000})
 	mux := http.NewServeMux()
-	RegisterRoutes(mux, store)
+	RegisterRoutes(mux, svc)
 
 	statuses := make(chan int, 2)
 	for range 2 {
@@ -125,7 +126,7 @@ func TestConcurrentTransactionsRespectBudget(t *testing.T) {
 	for range 2 {
 		counts[<-statuses]++
 	}
-	if counts[http.StatusCreated] != 1 || counts[http.StatusConflict] != 1 || len(storedTransactions(t, store)) != 1 {
+	if counts[http.StatusCreated] != 1 || counts[http.StatusConflict] != 1 || len(storedTransactions(t, svc)) != 1 {
 		t.Fatalf("response status counts = %v", counts)
 	}
 }

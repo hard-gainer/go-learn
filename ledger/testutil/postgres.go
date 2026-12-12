@@ -2,18 +2,27 @@ package testutil
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"os"
 	"strings"
 	"testing"
 
+	"ledger/app"
 	"ledger/core"
+	"ledger/internal/repository/pg"
+	"ledger/internal/service"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
-// NewStorage runs the schema migration in a separate PostgreSQL schema for each test.
-func NewStorage(t *testing.T, migrationPath string) *core.Storage {
+func NewService(t *testing.T, migrationPath string) app.Service {
+	t.Helper()
+	repo := pg.New(NewPostgres(t, migrationPath))
+	return service.New(repo, repo, repo)
+}
+
+func NewPostgres(t *testing.T, migrationPath string) *sql.DB {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
@@ -50,7 +59,12 @@ func NewStorage(t *testing.T, migrationPath string) *core.Storage {
 	}
 
 	config.DefaultQueryExecMode = pgx.QueryExecModeCacheStatement
-	store := core.NewStorage(stdlib.OpenDB(*config))
-	t.Cleanup(func() { _ = store.Close() })
-	return store
+	pool := stdlib.OpenDB(*config)
+	t.Cleanup(func() { _ = pool.Close() })
+	return pool
+}
+
+func NewStorage(t *testing.T, migrationPath string) *core.Storage {
+	t.Helper()
+	return core.NewStorage(NewPostgres(t, migrationPath))
 }

@@ -1,15 +1,16 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
-	ledger "ledger/core"
+	ledger "ledger/app"
 )
 
-func listTransactions(list func() ([]ledger.Transaction, error)) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
-		transactions, err := list()
+func listTransactions(list func(context.Context) ([]ledger.Transaction, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		transactions, err := list(r.Context())
 		if err != nil {
 			writeInternalError(w, "list transactions", err)
 			return
@@ -22,7 +23,7 @@ func listTransactions(list func() ([]ledger.Transaction, error)) http.HandlerFun
 	}
 }
 
-func createTransaction(addTransaction func(ledger.Transaction) (ledger.Transaction, error)) http.HandlerFunc {
+func createTransaction(addTransaction func(context.Context, ledger.Transaction) (ledger.Transaction, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req CreateTransactionRequest
 		if err := decodeJSON(r.Body, &req); err != nil {
@@ -30,14 +31,11 @@ func createTransaction(addTransaction func(ledger.Transaction) (ledger.Transacti
 			return
 		}
 
-		tx := req.ToDomain()
-		if err := tx.Validate(); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-
-		created, err := addTransaction(tx)
+		created, err := addTransaction(r.Context(), req.ToDomain())
+		var invalid *ledger.ValidationError
 		switch {
+		case errors.As(err, &invalid):
+			writeError(w, http.StatusBadRequest, invalid.Error())
 		case errors.Is(err, ledger.ErrBudgetExceeded):
 			writeError(w, http.StatusConflict, ledger.ErrBudgetExceeded.Error())
 		case err != nil:
