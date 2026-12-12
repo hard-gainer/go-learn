@@ -6,7 +6,6 @@ import (
 	"errors"
 	"slices"
 	"sync"
-	"sync/atomic"
 
 	"ledger/internal/domain"
 )
@@ -28,19 +27,19 @@ func (s *ledger) ImportTransactions(ctx context.Context, transactions []domain.T
 
 	jobs := make(chan importJob)
 	results := make(chan importResult)
-	collected := make(chan []domain.ImportFailure, 1)
-	var accepted, rejected atomic.Int64
+	collected := make(chan domain.ImportSummary, 1)
 	go func() {
-		failures := make([]domain.ImportFailure, 0)
+		summary := domain.ImportSummary{Errors: make([]domain.ImportFailure, 0)}
 		for result := range results {
 			if result.err == nil {
-				accepted.Add(1)
+				summary.Accepted++
 				continue
 			}
-			rejected.Add(1)
-			failures = append(failures, domain.ImportFailure{Index: result.index, Err: result.err})
+			summary.Rejected++
+			summary.Errors = append(summary.Errors, domain.ImportFailure{Index: result.index, Err: result.err})
 		}
-		collected <- failures
+		slices.SortFunc(summary.Errors, func(a, b domain.ImportFailure) int { return cmp.Compare(a.Index, b.Index) })
+		collected <- summary
 	}()
 
 	var wg sync.WaitGroup
@@ -60,9 +59,8 @@ sendJobs:
 	wg.Wait()
 	close(results)
 
-	failures := <-collected
-	slices.SortFunc(failures, func(a, b domain.ImportFailure) int { return cmp.Compare(a.Index, b.Index) })
-	return domain.ImportSummary{Accepted: accepted.Load(), Rejected: rejected.Load(), Errors: failures}, ctx.Err()
+	summary := <-collected
+	return summary, ctx.Err()
 }
 
 func (s *ledger) runImportWorker(ctx context.Context, jobs <-chan importJob, results chan<- importResult) {
