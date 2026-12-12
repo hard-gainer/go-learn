@@ -100,6 +100,7 @@ func RegisterRoutes(mux *http.ServeMux, svc ledger.Service) {
 	mux.HandleFunc("GET "+prefix+"/budgets", listBudgets(svc.ListBudgets))
 	mux.HandleFunc("POST "+prefix+"/budgets", createBudget(svc.SetBudget))
 	mux.HandleFunc("PUT "+prefix+"/budgets/{category}", notImplemented)
+	mux.HandleFunc("GET "+prefix+"/reports/summary", reportSummary(svc.GetReportSummary))
 }
 
 func notImplemented(w http.ResponseWriter, _ *http.Request) {

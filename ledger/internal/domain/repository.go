@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 var ErrBudgetNotFound = errors.New("budget not found")
@@ -17,6 +18,7 @@ type ExpenseRepository interface {
 	InsertTransaction(ctx context.Context, transaction Transaction) (Transaction, error)
 	ListTransactions(ctx context.Context) ([]Transaction, error)
 	SumByCategory(ctx context.Context, category string) (float64, error)
+	SummarizeExpenses(ctx context.Context, from, to time.Time) ([]CategoryTotal, error)
 }
 
 type CategoryWriter interface {

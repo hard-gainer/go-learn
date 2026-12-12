@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/big"
 	"strconv"
+	"time"
 
 	"ledger/internal/domain"
 )
@@ -23,6 +24,7 @@ type Service interface {
 	ListBudgets(ctx context.Context) ([]domain.Budget, error)
 	AddTransaction(ctx context.Context, transaction domain.Transaction) (domain.Transaction, error)
 	ListTransactions(ctx context.Context) ([]domain.Transaction, error)
+	GetReportSummary(ctx context.Context, from, to time.Time) ([]domain.CategoryTotal, error)
 }
 
 type ledger struct {

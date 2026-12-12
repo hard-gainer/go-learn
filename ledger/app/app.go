@@ -12,6 +12,7 @@ import (
 type Service = service.Service
 type Budget = domain.Budget
 type Transaction = domain.Transaction
+type CategoryTotal = domain.CategoryTotal
 type ValidationError = service.ValidationError
 
 var ErrBudgetExceeded = service.ErrBudgetExceeded
