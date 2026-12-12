@@ -6,6 +6,8 @@ import (
 	"log"
 	"net/http"
 	"time"
+
+	"ledger/internal/domain"
 )
 
 func (s *Service) ServeSummary(w http.ResponseWriter, r *http.Request) {
@@ -19,7 +21,7 @@ func (s *Service) ServeSummary(w http.ResponseWriter, r *http.Request) {
 
 	summary, cacheStatus, err := s.getSummary(r.Context(), from, to)
 	switch {
-	case errors.Is(err, errInvalidRange):
+	case errors.Is(err, domain.ErrInvalidReportRange):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case err != nil:
 		log.Printf("get report summary: %v", err)

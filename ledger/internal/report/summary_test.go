@@ -10,6 +10,7 @@ import (
 	"ledger/internal/cache"
 	"ledger/internal/domain"
 	"ledger/internal/repository/pg"
+	"ledger/internal/service"
 	"ledger/testutil"
 
 	"github.com/redis/go-redis/v9"
@@ -57,7 +58,7 @@ func TestGetReportSummaryRedis(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	reports := New(store, client)
+	reports := New(service.New(store, store, store), client)
 	check := func(want []domain.CategoryTotal) {
 		t.Helper()
 		got, err := reports.GetReportSummary(ctx, from, to)

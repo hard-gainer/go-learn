@@ -1,24 +1,14 @@
 # Gateway
 
-Gateway обслуживает прежние HTTP-эндпоинты бюджетов и транзакций на порту `8080`. Слой Ledger хранит данные в PostgreSQL. Отчёт обслуживает Ledger на порту `8081` и кеширует его в Redis на 30 секунд.
+Gateway на порту `8080` обслуживает бюджеты, транзакции и сводку расходов. Данные хранятся в PostgreSQL. Отдельный отчёт Ledger можно запустить на порту `8081` с кешем Redis.
 
 ## Запуск
 
-Создайте базу `cashapp` командой `createdb -h localhost -U postgres cashapp` или при запуске контейнера с `POSTGRES_DB=cashapp`. Установите Goose и запустите Redis по [инструкции Ledger](../ledger/README.md). Из корня репозитория выполните следующие команды.
+Создайте базу `cashapp` командой `createdb -h localhost -U postgres cashapp` или при запуске контейнера с `POSTGRES_DB=cashapp`. Установите Goose по [инструкции Ledger](../ledger/README.md). Из корня репозитория выполните следующие команды.
 
 ```bash
 export DATABASE_URL='postgres://postgres:postgres@localhost:5432/cashapp?sslmode=disable'
 make migrate-up
-export REDIS_ADDR=localhost:6379
-export REDIS_DB=0
-export REDIS_PASSWORD=''
-go -C ledger run . -listen 127.0.0.1:8081
-```
-
-В другом терминале задайте ту же `DATABASE_URL` и запустите Gateway.
-
-```bash
-export DATABASE_URL='postgres://postgres:postgres@localhost:5432/cashapp?sslmode=disable'
 go -C gateway run .
 ```
 
@@ -37,11 +27,9 @@ curl -i -X POST http://127.0.0.1:8080/api/transactions \
 
 curl -i http://127.0.0.1:8080/api/budgets
 curl -i http://127.0.0.1:8080/api/transactions
+curl -i 'http://127.0.0.1:8080/api/reports/summary?from=2025-09-01&to=2025-09-30'
 ```
 
-При первом прогоне на пустой базе оба запроса `POST` вернут `201 Created`. Повторная транзакция превысит лимит и вернёт `409 Conflict`. После записи запросите сводку у Ledger дважды в пределах 30 секунд. Для нового ключа заголовок `X-Cache` изменится с `MISS` на `HIT`.
+При первом прогоне на пустой базе оба запроса `POST` вернут `201 Created`, а сводка вернёт `{"Еда":450}`. Повторная транзакция превысит лимит и вернёт `409 Conflict`. Настройка `REQUEST_TIMEOUT` и ответ `504` описаны в разделе [«Таймауты запросов»](../README.md#таймауты-запросов).
 
-```bash
-curl -i 'http://127.0.0.1:8081/api/reports/summary?from=2025-09-01&to=2025-09-30'
-curl -i 'http://127.0.0.1:8081/api/reports/summary?from=2025-09-01&to=2025-09-30'
-```
+Проверка кешируемого отчёта на порту `8081` описана в [README Ledger](../ledger/README.md#запуск-и-проверка-отчёта).
