@@ -23,6 +23,7 @@ type Service interface {
 	SetBudget(ctx context.Context, budget domain.Budget) error
 	ListBudgets(ctx context.Context) ([]domain.Budget, error)
 	AddTransaction(ctx context.Context, transaction domain.Transaction) (domain.Transaction, error)
+	ImportTransactions(ctx context.Context, transactions []domain.Transaction, workerCount int) (domain.ImportSummary, error)
 	ListTransactions(ctx context.Context) ([]domain.Transaction, error)
 	GetReportSummary(ctx context.Context, from, to time.Time) ([]domain.CategoryTotal, error)
 }

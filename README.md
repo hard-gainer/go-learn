@@ -7,7 +7,7 @@
 | Каталог | Ответственность |
 | --- | --- |
 | `ledger/internal/domain` | Бюджеты и транзакции, валидация сущностей, интерфейсы репозиториев |
-| `ledger/internal/service` | Операции с бюджетами и транзакциями, проверка лимита и параллельный расчёт сводки |
+| `ledger/internal/service` | Операции с бюджетами и транзакциями, проверка лимита, параллельный расчёт сводки и пакетный импорт |
 | `ledger/internal/repository/pg` | SQL-запросы PostgreSQL и атомарные операции записи по категории |
 | `ledger/app`, `ledger/internal/db` | Фабрика сервиса, настройки подключения из окружения и управление пулом PostgreSQL |
 | `gateway/internal/api` | HTTP-маршруты, DTO и преобразование ошибок сервиса в ответы API |
@@ -77,7 +77,7 @@ go -C ledger test -v ./...
 go -C gateway test -v ./...
 ```
 
-Покрытие операторов в Gateway и Ledger с тестовыми PostgreSQL и Redis составляет **75,8%**. Чтобы получить общий профиль покрытия и HTML-отчёт, выполните из корня репозитория следующее.
+Покрытие операторов в Gateway и Ledger с тестовыми PostgreSQL и Redis составляет **78,5%**. Чтобы получить общий профиль покрытия и HTML-отчёт, выполните из корня репозитория следующее.
 
 ```bash
 (
@@ -101,12 +101,13 @@ go -C gateway test -v ./...
 | `GET /ping` | `200 OK` и JSON-строка `"pong"` |
 | `GET /api/transactions` | `200 OK` и массив транзакций от новых дат к старым. Для одной даты первыми идут записи с большим `id` |
 | `POST /api/transactions` | `201 Created` и созданная транзакция с `id` |
+| `POST /api/transactions/bulk` | `200 OK` и итог импорта с количеством принятых и отклонённых записей |
 | `GET /api/budgets` | `200 OK` и массив бюджетов по категориям |
 | `POST /api/budgets` | `201 Created` и сохранённый бюджет. Для существующей категории запрос заменяет лимит |
 | `PUT /api/budgets/{category}` | Зарезервированный маршрут, который возвращает `501 Not Implemented` |
 | `GET /api/reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD` | `200 OK` и объект с суммами расходов по категориям за период |
 
-Ответы API имеют заголовок `Content-Type: application/json; charset=utf-8`. Ошибки возвращаются в формате `{"error":"описание"}`. Некорректный JSON или ошибка валидации дают `400 Bad Request`, превышение бюджета даёт `409 Conflict`, внутренняя ошибка даёт `500 Internal Server Error`.
+Ответы API имеют заголовок `Content-Type: application/json; charset=utf-8`. Ошибки запроса возвращаются в формате `{"error":"описание"}`. Для одиночных операций ошибка валидации даёт `400 Bad Request`, превышение бюджета даёт `409 Conflict`, внутренняя ошибка даёт `500 Internal Server Error`.
 
 ## Сводка расходов в Gateway
 
@@ -155,3 +156,30 @@ curl -i http://localhost:8080/api/transactions
 ```
 
 Повторите запрос на создание транзакции. При лимите 500 две транзакции по 450 превышают бюджет, поэтому повторный запрос вернёт `409 Conflict` с телом `{"error":"budget exceeded"}`.
+
+## Пакетный импорт транзакций
+
+`POST /api/transactions/bulk` принимает JSON-массив объектов в формате `POST /api/transactions`. Параметр `workers` задаёт число воркеров на запрос. По умолчанию их четыре, допустимы целые числа от 1 до 32. Если `workers` задан неверно или тело запроса не является корректным JSON-массивом, Gateway возвращает `400 Bad Request`.
+
+Ответ `200 OK` содержит `accepted`, `rejected` и массив `errors` с причинами отказа отдельных элементов. Индексы ошибок соответствуют позициям во входном массиве и считаются с нуля. Порядок обработки может отличаться от порядка в массиве. Каждая транзакция проходит обычную проверку бюджета.
+
+```bash
+curl -i http://localhost:8080/api/budgets \
+  -H 'Content-Type: application/json' \
+  -d '{"category":"Импорт","limit":500}'
+
+curl -i 'http://localhost:8080/api/transactions/bulk?workers=4' \
+  -H 'Content-Type: application/json' \
+  -d '[
+    {"amount":450,"category":"Импорт","description":"ланч","date":"2025-09-10"},
+    {"amount":600,"category":"Импорт","description":"ужин","date":"2025-09-10"}
+  ]'
+```
+
+На пустой категории с лимитом 500 результат будет таким.
+
+```json
+{"accepted":1,"rejected":1,"errors":[{"index":1,"error":"budget exceeded"}]}
+```
+
+При отмене или превышении `REQUEST_TIMEOUT` Gateway возвращает `504 Gateway Timeout` с телом `{"error":"request timed out or was canceled"}`. Уже сохранённые транзакции остаются в базе.

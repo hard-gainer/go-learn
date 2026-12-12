@@ -13,6 +13,8 @@ type Service = service.Service
 type Budget = domain.Budget
 type Transaction = domain.Transaction
 type CategoryTotal = domain.CategoryTotal
+type ImportSummary = domain.ImportSummary
+type ImportFailure = domain.ImportFailure
 type ValidationError = service.ValidationError
 
 var ErrBudgetExceeded = service.ErrBudgetExceeded

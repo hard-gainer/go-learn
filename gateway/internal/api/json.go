@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -12,12 +11,16 @@ import (
 const jsonContentType = "application/json; charset=utf-8"
 
 func decodeJSON(body io.Reader, dst any) error {
+	return decodeSingleJSON(body, dst, "object")
+}
+
+func decodeSingleJSON(body io.Reader, dst any, shape string) error {
 	decoder := json.NewDecoder(body)
 	if err := decoder.Decode(dst); err != nil {
 		return fmt.Errorf("invalid JSON: %w", err)
 	}
 	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
-		return errors.New("request body must contain exactly one JSON object")
+		return fmt.Errorf("request body must contain exactly one JSON %s", shape)
 	}
 	return nil
 }
