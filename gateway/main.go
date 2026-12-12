@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"time"
 
 	"gateway/internal/api"
-	ledger "ledger/core"
+	ledger "ledger/app"
 )
 
 // В сервисе Gateway напишите функцию main, которая запускает простой HTTP-сервер на порту
@@ -18,21 +20,24 @@ func handlePing(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
-	store, err := ledger.OpenStorage()
-	if err != nil {
-		log.Fatalf("Gateway database initialization failed: %v", err)
-	}
-	defer store.Close()
-
-	if err := http.ListenAndServe(":8080", newHandler(store)); err != nil {
+	if err := run(context.Background()); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func newHandler(store *ledger.Storage) http.Handler {
+func run(ctx context.Context) error {
+	svc, closeFn, err := ledger.New(ctx)
+	if err != nil {
+		return fmt.Errorf("Gateway Ledger initialization failed: %w", err)
+	}
+	defer closeFn()
+	return http.ListenAndServe(":8080", newHandler(svc))
+}
+
+func newHandler(svc ledger.Service) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ping", handlePing)
-	api.RegisterRoutes(mux, store)
+	api.RegisterRoutes(mux, svc)
 	return logRequests(api.JSONResponses(mux))
 }
 

@@ -2,6 +2,18 @@
 
 Инструкции по запуску и проверке сервисов доступны в [Ledger](ledger/README.md) и [Gateway](gateway/README.md).
 
+## Структура приложения
+
+| Каталог | Ответственность |
+| --- | --- |
+| `ledger/internal/domain` | Бюджеты и транзакции, валидация сущностей, интерфейсы репозиториев |
+| `ledger/internal/service` | Операции с бюджетами и транзакциями, проверка лимита перед записью расхода |
+| `ledger/internal/repository/pg` | SQL-запросы PostgreSQL и атомарные операции записи по категории |
+| `ledger/app`, `ledger/internal/db` | Фабрика сервиса, настройки подключения из окружения и управление пулом PostgreSQL |
+| `gateway/internal/api` | HTTP-маршруты, DTO и преобразование ошибок сервиса в ответы API |
+
+При старте Gateway вызывает `ledger/app.New(ctx)`. Фабрика проверяет подключение через `PingContext`, собирает репозитории и возвращает `Service`, функцию закрытия пула и ошибку. Gateway передаёт сервис HTTP-обработчикам и откладывает вызов функции закрытия через `defer`. Миграции применяются отдельно перед запуском.
+
 ## Запуск Gateway
 
 Выполните из корня репозитория.
@@ -65,7 +77,7 @@ go -C ledger test -v ./...
 go -C gateway test -v ./...
 ```
 
-Покрытие операторов в Gateway и Ledger с тестовыми PostgreSQL и Redis составляет **73,1%**. Чтобы получить общий профиль для двух модулей и HTML-отчёт, выполните из корня репозитория следующее.
+Покрытие операторов в Gateway и Ledger с тестовыми PostgreSQL и Redis составляет **74,7%**. Чтобы получить общий профиль покрытия и HTML-отчёт, выполните из корня репозитория следующее.
 
 ```bash
 (
@@ -73,7 +85,7 @@ go -C gateway test -v ./...
   GOWORK=off go -C "$coverage_workspace" work init "$PWD/gateway" "$PWD/ledger" &&
   export GOWORK="$coverage_workspace/go.work" &&
   go test ./gateway/... ./ledger/... -cover \
-    -coverpkg=./gateway,./gateway/internal/api,./ledger,./ledger/core,./ledger/internal/db,./ledger/internal/cache,./ledger/internal/report \
+    -coverpkg=./gateway,./gateway/internal/api,./ledger,./ledger/app,./ledger/internal/domain,./ledger/internal/service,./ledger/internal/repository/pg,./ledger/internal/db,./ledger/internal/cache,./ledger/internal/report \
     -coverprofile=cover.out &&
   go tool cover -func=cover.out &&
   go tool cover -html=cover.out -o cover.html

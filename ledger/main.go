@@ -10,9 +10,10 @@ import (
 	"os"
 	"time"
 
-	ledger "ledger/core"
 	"ledger/internal/cache"
+	"ledger/internal/db"
 	"ledger/internal/report"
+	"ledger/internal/repository/pg"
 )
 
 func main() {
@@ -44,14 +45,14 @@ func run(from, to, listen string) error {
 		}
 	}
 
-	store, err := ledger.OpenStorage()
+	ctx := context.Background()
+	pool, err := db.Open(ctx)
 	if err != nil {
 		return fmt.Errorf("Ledger startup failed: %w", err)
 	}
-	defer store.Close()
+	defer pool.Close()
 	log.Print("Ledger connected to PostgreSQL")
 
-	ctx := context.Background()
 	redis, err := cache.Open(ctx)
 	if err != nil {
 		log.Printf("Ledger Redis cache unavailable: %v", err)
@@ -60,7 +61,7 @@ func run(from, to, listen string) error {
 		log.Print("Ledger connected to Redis")
 	}
 
-	reports := report.New(store, redis)
+	reports := report.New(pg.New(pool), redis)
 	if listen != "" {
 		mux := http.NewServeMux()
 		mux.HandleFunc("GET /api/reports/summary", reports.ServeSummary)

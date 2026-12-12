@@ -14,7 +14,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-func Open() (*sql.DB, error) {
+func Open(ctx context.Context) (*sql.DB, error) {
 	dsn := dsnFromEnv()
 	conn, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -23,7 +23,7 @@ func Open() (*sql.DB, error) {
 	conn.SetMaxOpenConns(10)
 	conn.SetMaxIdleConns(5)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := conn.PingContext(ctx); err != nil {
 		_ = conn.Close()

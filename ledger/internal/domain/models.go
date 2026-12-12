@@ -1,4 +1,4 @@
-package core
+package domain
 
 import (
 	"errors"
@@ -14,8 +14,13 @@ type Transaction struct {
 }
 
 type Budget struct {
-	Category string  `json:"Category"`
-	Limit    float64 `json:"Limit"`
+	Category string
+	Limit    float64
+}
+
+type CategoryTotal struct {
+	Category string  `json:"category"`
+	Total    float64 `json:"total"`
 }
 
 func (t *Transaction) Validate() error {

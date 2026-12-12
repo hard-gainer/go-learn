@@ -6,11 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	ledger "ledger/core"
+	ledger "ledger/app"
 )
 
+type unusedService struct{ ledger.Service }
+
 func TestServerJSONResponses(t *testing.T) {
-	handler := newHandler(&ledger.Storage{})
+	handler := newHandler(unusedService{})
 	for _, tc := range []struct {
 		method string
 		path   string

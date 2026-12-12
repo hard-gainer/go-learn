@@ -13,7 +13,7 @@ func TestOpenAppliesPoolLimits(t *testing.T) {
 		t.Skip("set TEST_DATABASE_URL to check the PostgreSQL pool")
 	}
 	t.Setenv("DATABASE_URL", dsn)
-	pool, err := Open()
+	pool, err := Open(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestDSNFromEnv(t *testing.T) {
 
 func TestOpenRejectsInvalidConnectionSettings(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://ledger:example-secret@localhost/cashapp?sslmode=invalid")
-	conn, err := Open()
+	conn, err := Open(t.Context())
 	if conn != nil {
 		_ = conn.Close()
 		t.Fatal("invalid connection settings returned a pool")

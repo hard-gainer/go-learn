@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	ledger "ledger/core"
+	ledger "ledger/app"
 )
 
 type CreateTransactionRequest struct {
@@ -92,13 +92,13 @@ func NewBudgetResponse(budget ledger.Budget) BudgetResponse {
 	}
 }
 
-func RegisterRoutes(mux *http.ServeMux, store *ledger.Storage) {
+func RegisterRoutes(mux *http.ServeMux, svc ledger.Service) {
 	const prefix = "/api"
 
-	mux.HandleFunc("GET "+prefix+"/transactions", listTransactions(store.ListTransactions))
-	mux.HandleFunc("POST "+prefix+"/transactions", createTransaction(store.AddTransaction))
-	mux.HandleFunc("GET "+prefix+"/budgets", listBudgets(store.ListBudgets))
-	mux.HandleFunc("POST "+prefix+"/budgets", createBudget(store.SetBudget))
+	mux.HandleFunc("GET "+prefix+"/transactions", listTransactions(svc.ListTransactions))
+	mux.HandleFunc("POST "+prefix+"/transactions", createTransaction(svc.AddTransaction))
+	mux.HandleFunc("GET "+prefix+"/budgets", listBudgets(svc.ListBudgets))
+	mux.HandleFunc("POST "+prefix+"/budgets", createBudget(svc.SetBudget))
 	mux.HandleFunc("PUT "+prefix+"/budgets/{category}", notImplemented)
 }
 
