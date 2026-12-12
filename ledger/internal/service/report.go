@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"log"
 	"sync"
 	"time"
 
@@ -12,6 +13,14 @@ func (s *ledger) GetReportSummary(ctx context.Context, from, to time.Time) ([]do
 	if err := domain.ValidateReportRange(from, to); err != nil {
 		return nil, &ValidationError{err: err}
 	}
+
+	stopHeartbeat := startReportHeartbeat(ctx)
+	defer func() {
+		stopHeartbeat()
+		if err := ctx.Err(); err != nil {
+			log.Printf("report summary canceled: %v", err)
+		}
+	}()
 
 	categories, err := s.expenses.ListExpenseCategories(ctx, from, to)
 	if err != nil {
@@ -47,4 +56,28 @@ func (s *ledger) GetReportSummary(ctx context.Context, from, to time.Time) ([]do
 		}
 	}
 	return totals, nil
+}
+
+func startReportHeartbeat(ctx context.Context) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	// отдельный канал гарантирующий, что горутина закончила выполнение
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(400 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				log.Print("report summary in progress")
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+		log.Print("report summary heartbeat stopped")
+	}
 }
