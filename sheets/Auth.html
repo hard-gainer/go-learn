@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <style>
+    body { font: 14px system-ui, sans-serif; color: #192d27; margin: 12px; }
+    form { display: grid; gap: 10px; }
+    label { display: grid; gap: 3px; }
+    input, button { padding: 7px; font: inherit; }
+    button { color: #fff; background: #214f42; border: 0; cursor: pointer; }
+    #status { color: #a21c25; margin: 0; }
+  </style>
+</head>
+<body>
+  <form id="login">
+    <label>Публичный адрес Gateway <input name="url" type="url" placeholder="https://…" required></label>
+    <label>Электронная почта <input name="email" type="email" autocomplete="username" required></label>
+    <label>Пароль <input name="password" type="password" required></label>
+    <div>
+      <button type="submit" value="login">Войти</button>
+      <button type="submit" value="register">Создать аккаунт</button>
+    </div>
+    <p id="status" role="status"></p>
+  </form>
+  <script>
+    const form = document.getElementById('login');
+    const status = document.getElementById('status');
+    google.script.run.withSuccessHandler(url => { if (!form.url.value) form.url.value = url; }).savedApiUrl();
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const buttons = [...form.querySelectorAll('button')];
+      const fields = Object.fromEntries(new FormData(form));
+      fields.register = event.submitter?.value === 'register';
+      buttons.forEach(button => { button.disabled = true; });
+      status.textContent = '';
+      google.script.run
+        .withSuccessHandler(() => google.script.host.close())
+        .withFailureHandler(error => {
+          status.textContent = error.message;
+          buttons.forEach(button => { button.disabled = false; });
+        })
+        .authenticate(fields);
+    });
+  </script>
+</body>
+</html>

@@ -11,9 +11,9 @@ import (
 )
 
 func (q queries) UpsertBudget(ctx context.Context, budget domain.Budget) error {
-	const query = `INSERT INTO budgets (category, limit_amount) VALUES ($1, $2::text::numeric(14,2))
-		ON CONFLICT (category) DO UPDATE SET limit_amount = EXCLUDED.limit_amount`
-	if _, err := q.conn.ExecContext(ctx, query, budget.Category, strconv.FormatFloat(budget.Limit, 'f', -1, 64)); err != nil {
+	const query = `INSERT INTO budgets (user_id, category, limit_amount) VALUES ($1::uuid, $2, $3::text::numeric(14,2))
+		ON CONFLICT (user_id, category) DO UPDATE SET limit_amount = EXCLUDED.limit_amount`
+	if _, err := q.conn.ExecContext(ctx, query, domain.Owner(ctx), budget.Category, strconv.FormatFloat(budget.Limit, 'f', -1, 64)); err != nil {
 		return fmt.Errorf("set budget: %w", err)
 	}
 	return nil
@@ -21,7 +21,7 @@ func (q queries) UpsertBudget(ctx context.Context, budget domain.Budget) error {
 
 func (q queries) BudgetByCategory(ctx context.Context, category string) (domain.Budget, error) {
 	var budget domain.Budget
-	err := q.conn.QueryRowContext(ctx, `SELECT category, limit_amount FROM budgets WHERE category = $1`, category).
+	err := q.conn.QueryRowContext(ctx, `SELECT category, limit_amount FROM budgets WHERE user_id = $1::uuid AND category = $2`, domain.Owner(ctx), category).
 		Scan(&budget.Category, &budget.Limit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Budget{}, domain.ErrBudgetNotFound
@@ -33,7 +33,7 @@ func (q queries) BudgetByCategory(ctx context.Context, category string) (domain.
 }
 
 func (q queries) ListBudgets(ctx context.Context) ([]domain.Budget, error) {
-	rows, err := q.conn.QueryContext(ctx, `SELECT category, limit_amount FROM budgets ORDER BY category`)
+	rows, err := q.conn.QueryContext(ctx, `SELECT category, limit_amount FROM budgets WHERE user_id = $1::uuid ORDER BY category`, domain.Owner(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("list budgets: %w", err)
 	}

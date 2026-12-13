@@ -26,8 +26,8 @@ func listTransactions(client ledgerv1.LedgerServiceClient) http.HandlerFunc {
 func createTransaction(client ledgerv1.LedgerServiceClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req CreateTransactionRequest
-		if err := decodeJSON(r.Body, &req); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+		if err := decodeJSON(http.MaxBytesReader(w, r.Body, 64<<10), &req); err != nil {
+			writeBodyError(w, err)
 			return
 		}
 

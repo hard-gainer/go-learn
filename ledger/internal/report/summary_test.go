@@ -31,7 +31,7 @@ func TestGetReportSummaryRedis(t *testing.T) {
 		t.Skip("set TEST_REDIS_ADDR to run Redis integration tests")
 	}
 	t.Setenv("REDIS_ADDR", addr)
-	store := pg.New(testutil.NewPostgres(t, "../../migrations/00001_create_budgets_and_expenses.up.sql"))
+	store := pg.New(testutil.NewPostgres(t, "../../migrations"))
 	ctx := t.Context()
 	client, err := cache.Open(ctx)
 	if err != nil {

@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -20,9 +21,22 @@ func decodeSingleJSON(body io.Reader, dst any, shape string) error {
 		return fmt.Errorf("invalid JSON: %w", err)
 	}
 	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return err
+		}
 		return fmt.Errorf("request body must contain exactly one JSON %s", shape)
 	}
 	return nil
+}
+
+func writeBodyError(w http.ResponseWriter, err error) {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		writeError(w, http.StatusRequestEntityTooLarge, "request body is too large")
+		return
+	}
+	writeError(w, http.StatusBadRequest, err.Error())
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {
@@ -80,7 +94,6 @@ func (w *jsonResponseWriter) WriteHeader(status int) {
 			return
 		}
 	}
-	w.Header().Set("Content-Type", jsonContentType)
 	w.ResponseWriter.WriteHeader(status)
 }
 

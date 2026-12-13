@@ -2,6 +2,13 @@ package app
 
 import (
 	"context"
+	"errors"
+	"log"
+	"os"
+	"time"
+
+	"ledger/internal/cache"
+	"ledger/internal/report"
 
 	"ledger/internal/db"
 	"ledger/internal/domain"
@@ -17,13 +24,43 @@ type ImportSummary = domain.ImportSummary
 type ImportFailure = domain.ImportFailure
 type ValidationError = service.ValidationError
 
-var ErrBudgetExceeded = service.ErrBudgetExceeded
+var (
+	ErrBudgetExceeded    = service.ErrBudgetExceeded
+	ErrRequestIDConflict = service.ErrRequestIDConflict
+)
 
-func New(ctx context.Context) (Service, func() error, error) {
+type Application struct {
+	Service
+	Reports *report.DetailedService
+}
+
+func New(ctx context.Context) (*Application, func() error, error) {
+	ttl := 30 * time.Second
+	if value := os.Getenv("REPORT_CACHE_TTL"); value != "" {
+		var err error
+		ttl, err = time.ParseDuration(value)
+		if err != nil || ttl <= 0 {
+			return nil, nil, errors.New("REPORT_CACHE_TTL must be a positive duration")
+		}
+	}
 	pool, err := db.Open(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
+	redis, err := cache.Open(ctx)
+	if err != nil {
+		log.Printf("Ledger Redis cache unavailable: %v", err)
+	}
 	repository := pg.New(pool)
-	return service.New(repository, repository, repository), pool.Close, nil
+	application := &Application{
+		Service: service.New(repository, repository, repository),
+		Reports: report.NewDetailed(repository, redis, ttl),
+	}
+	closeResources := func() error {
+		if redis != nil {
+			return errors.Join(redis.Close(), pool.Close())
+		}
+		return pool.Close()
+	}
+	return application, closeResources, nil
 }

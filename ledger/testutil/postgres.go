@@ -4,10 +4,10 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
-	"ledger/app"
 	"ledger/internal/repository/pg"
 	"ledger/internal/service"
 
@@ -15,13 +15,13 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
-func NewService(t *testing.T, migrationPath string) app.Service {
+func NewService(t *testing.T, migrationDir string) service.Service {
 	t.Helper()
-	repo := pg.New(NewPostgres(t, migrationPath))
+	repo := pg.New(NewPostgres(t, migrationDir))
 	return service.New(repo, repo, repo)
 }
 
-func NewPostgres(t *testing.T, migrationPath string) *sql.DB {
+func NewPostgres(t *testing.T, migrationDir string) *sql.DB {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
@@ -31,9 +31,9 @@ func NewPostgres(t *testing.T, migrationPath string) *sql.DB {
 	if err != nil {
 		t.Fatal("invalid TEST_DATABASE_URL")
 	}
-	migration, err := os.ReadFile(migrationPath)
-	if err != nil {
-		t.Fatal(err)
+	migrations, err := filepath.Glob(filepath.Join(migrationDir, "*.sql"))
+	if err != nil || len(migrations) == 0 {
+		t.Fatalf("no migrations found in %q: %v", migrationDir, err)
 	}
 
 	admin := stdlib.OpenDB(*config)
@@ -51,10 +51,16 @@ func NewPostgres(t *testing.T, migrationPath string) *sql.DB {
 	config.RuntimeParams["search_path"] = schema
 	config.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
 	migrator := stdlib.OpenDB(*config)
-	_, err = migrator.ExecContext(t.Context(), string(migration))
-	_ = migrator.Close()
-	if err != nil {
-		t.Fatalf("apply migration to test schema: %v", err)
+	defer migrator.Close()
+	for _, path := range migrations {
+		migration, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, _, _ := strings.Cut(string(migration), "-- +goose Down")
+		if _, err := migrator.ExecContext(t.Context(), up); err != nil {
+			t.Fatalf("apply %s to test schema: %v", path, err)
+		}
 	}
 
 	config.DefaultQueryExecMode = pgx.QueryExecModeCacheStatement

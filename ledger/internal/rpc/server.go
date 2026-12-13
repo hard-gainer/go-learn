@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"ledger/app"
+	"ledger/internal/domain"
+	"ledger/internal/report"
 	ledgerv1 "ledger/ledger/v1"
 
 	"google.golang.org/grpc/codes"
@@ -21,10 +23,11 @@ import (
 type Server struct {
 	ledgerv1.UnimplementedLedgerServiceServer
 	service app.Service
+	reports *report.DetailedService
 }
 
-func New(service app.Service) *Server {
-	return &Server{service: service}
+func New(service app.Service, reports *report.DetailedService) *Server {
+	return &Server{service: service, reports: reports}
 }
 
 func (s *Server) AddTransaction(ctx context.Context, req *ledgerv1.CreateTransactionRequest) (*ledgerv1.Transaction, error) {
@@ -56,7 +59,11 @@ func (s *Server) SetBudget(ctx context.Context, req *ledgerv1.CreateBudgetReques
 	if err := s.service.SetBudget(ctx, budget); err != nil {
 		return nil, serviceError(ctx, "set budget", err)
 	}
-	return &ledgerv1.Budget{Category: budget.Category, Limit: budget.Limit}, nil
+	cents, err := domain.AmountCents(budget.Limit)
+	if err != nil {
+		return nil, serviceError(ctx, "normalize budget", err)
+	}
+	return &ledgerv1.Budget{Category: budget.Category, Limit: float64(cents) / 100}, nil
 }
 
 func (s *Server) ListBudgets(ctx context.Context, _ *emptypb.Empty) (*ledgerv1.ListBudgetsResponse, error) {
@@ -77,15 +84,20 @@ func (s *Server) GetReportSummary(ctx context.Context, req *ledgerv1.ReportSumma
 	if fromErr != nil || toErr != nil || len(req.GetFrom()) != len(time.DateOnly) || len(req.GetTo()) != len(time.DateOnly) {
 		return nil, status.Error(codes.InvalidArgument, "from and to must be YYYY-MM-DD")
 	}
-	summary, err := s.service.GetReportSummary(ctx, from, to)
+	summary, cacheStatus, err := s.reports.Summary(ctx, from, to)
 	if err != nil {
 		return nil, serviceError(ctx, "get report summary", err)
 	}
-	totals := make(map[string]float64, len(summary))
-	for _, entry := range summary {
-		totals[entry.Category] = entry.Total
+	result := &ledgerv1.ReportSummaryResponse{
+		Totals: make(map[string]float64, len(summary.Categories)), TotalExpenses: summary.Total, CacheStatus: cacheStatus,
 	}
-	return &ledgerv1.ReportSummaryResponse{Totals: totals}, nil
+	for _, row := range summary.Categories {
+		result.Totals[row.Category] = row.Spent
+		result.Categories = append(result.Categories, &ledgerv1.CategorySummary{
+			Category: row.Category, Spent: row.Spent, Budget: row.Budget, BudgetUsedPercent: row.BudgetUsedPercent,
+		})
+	}
+	return result, nil
 }
 
 func (s *Server) ImportTransactions(ctx context.Context, req *ledgerv1.ImportTransactionsRequest) (*ledgerv1.ImportTransactionsResponse, error) {
@@ -120,22 +132,38 @@ func (s *Server) ImportTransactions(ctx context.Context, req *ledgerv1.ImportTra
 	return response, nil
 }
 
-func transactionFromRequest(req *ledgerv1.CreateTransactionRequest) (app.Transaction, error) {
-	transaction := app.Transaction{Amount: req.GetAmount(), Category: req.GetCategory(), Description: req.GetDescription()}
-	value := req.GetDate()
-	if value == "" {
-		return transaction, nil
-	}
-	layout := time.RFC3339
-	if len(value) == len(time.DateOnly) {
-		layout = time.DateOnly
-	}
-	date, err := time.Parse(layout, value)
+func (s *Server) ImportCSV(ctx context.Context, req *ledgerv1.ImportCSVRequest) (*ledgerv1.ImportTransactionsResponse, error) {
+	summary, err := s.service.ImportCSV(ctx, req.GetData())
 	if err != nil {
-		return app.Transaction{}, status.Error(codes.InvalidArgument, "date must be YYYY-MM-DD or RFC 3339")
+		return nil, serviceError(ctx, "import CSV", err)
 	}
-	transaction.Date = date
-	return transaction, nil
+	result := &ledgerv1.ImportTransactionsResponse{Accepted: summary.Accepted, Rejected: summary.Rejected}
+	for _, failure := range summary.Errors {
+		err := serviceError(ctx, fmt.Sprintf("import CSV line %d", failure.Index), failure.Err)
+		result.Errors = append(result.Errors, &ledgerv1.ImportFailure{
+			Index: int64(failure.Index), Error: status.Convert(err).Message(),
+		})
+	}
+	return result, nil
+}
+
+func (s *Server) ExportCSV(ctx context.Context, _ *emptypb.Empty) (*ledgerv1.CSVExport, error) {
+	raw, err := s.service.ExportCSV(ctx)
+	if err != nil {
+		return nil, serviceError(ctx, "export CSV", err)
+	}
+	return &ledgerv1.CSVExport{Data: raw}, nil
+}
+
+func transactionFromRequest(req *ledgerv1.CreateTransactionRequest) (app.Transaction, error) {
+	date, err := domain.ParseTransactionDate(req.GetDate())
+	if err != nil {
+		return app.Transaction{}, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return app.Transaction{
+		Amount: req.GetAmount(), Category: req.GetCategory(), Description: req.GetDescription(),
+		Date: date, RequestID: req.GetRequestId(),
+	}, nil
 }
 
 func transactionResponse(tx app.Transaction) *ledgerv1.Transaction {
@@ -154,6 +182,10 @@ func serviceError(ctx context.Context, operation string, err error) error {
 		return status.FromContextError(err).Err()
 	case errors.As(err, &invalid):
 		return status.Error(codes.InvalidArgument, invalid.Error())
+	case errors.Is(err, domain.ErrInvalidReportRange):
+		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, app.ErrRequestIDConflict):
+		return status.Error(codes.AlreadyExists, err.Error())
 	case errors.Is(err, app.ErrBudgetExceeded):
 		return status.Error(codes.FailedPrecondition, app.ErrBudgetExceeded.Error())
 	default:

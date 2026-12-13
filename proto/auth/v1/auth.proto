@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package auth.v1;
+
+option go_package = "auth/auth/v1;authv1";
+
+service AuthService {
+  rpc Register(Credentials) returns (Session);
+  rpc Login(Credentials) returns (Session);
+}
+
+message Credentials {
+  string email = 1;
+  string password = 2;
+}
+
+message Session {
+  string user_id = 1;
+  string access_token = 2;
+  int64 expires_in = 3;
+}

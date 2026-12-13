@@ -1,36 +1,40 @@
-GOOSE ?= ledger/.bin/goose
-PROTOC ?= protoc
 COMPOSE ?= docker compose
-LEDGER_MIGRATION := 00001_create_budgets_and_expenses
+PROTOC ?= protoc
+PROTO_INCLUDES ?=
 LEDGER_PROTO := proto/ledger/v1/ledger.proto
+AUTH_PROTO := proto/auth/v1/auth.proto
+MODULES := auth gateway ledger
 
-.PHONY: build test migrate-up migrate-down compose-up compose-down logs proto
+.PHONY: build test race coverage migrate-up migrate-down compose-up compose-down logs proto
 
 build:
 	mkdir -p bin
-	go -C gateway build -o ../bin/gateway .
-	go -C ledger build -o ../bin/ledger .
+	@set -e; for module in $(MODULES); do go -C "$$module" build -o "../bin/$$module" .; done
 
 test:
 	go test ./...
-	go -C gateway test ./...
-	go -C ledger test ./...
+	@set -e; for module in $(MODULES); do go -C "$$module" test ./...; done
+
+race:
+	@set -e; for module in $(MODULES); do go -C "$$module" test -race ./...; done
+
+coverage:
+	@set -eu; \
+	profiles=$$(mktemp -d); \
+	trap 'rm -rf -- "$$profiles"' EXIT; \
+	for module in $(MODULES); do \
+		go -C "$$module" test -coverpkg=./... -covermode=atomic -coverprofile="$$profiles/$$module" ./...; \
+	done; \
+	for module in $(MODULES); do sed '1d; s|^|./|' "$$profiles/$$module"; done > "$$profiles/combined"; \
+	awk 'BEGIN { print "mode: atomic" } \
+	     !($$1 in statements) { order[++n] = $$1; statements[$$1] = $$2 } \
+	     { counts[$$1] += $$3 } \
+	     END { for (i = 1; i <= n; i++) { block = order[i]; printf "%s %d %.0f\n", block, statements[block], counts[block] } }' \
+	     "$$profiles/combined" > "$$profiles/cover.out"; \
+	mv "$$profiles/cover.out" cover.out
 
 migrate-up migrate-down:
-	@set -eu; \
-	database_url="$${DATABASE_URL:-}"; \
-	if [ -z "$$database_url" ] && [ -f .env ]; then \
-		environment=$$($(COMPOSE) config --environment); \
-		database_url=$$(printf '%s\n' "$$environment" | sed -n 's/^DATABASE_URL=//p'); \
-	fi; \
-	database_url="$${database_url:-$${LEDGER_DATABASE_URL:-}}"; \
-	: "$${database_url:?Set DATABASE_URL to the PostgreSQL connection string}"; \
-	migration_dir=$$(mktemp -d); \
-	migration_file="$$migration_dir/$(LEDGER_MIGRATION).sql"; \
-	trap 'rm -f -- "$$migration_file"; rmdir -- "$$migration_dir"' EXIT; \
-	cat "ledger/migrations/$(LEDGER_MIGRATION).up.sql" \
-	    "ledger/migrations/$(LEDGER_MIGRATION).down.sql" > "$$migration_file"; \
-	"$(GOOSE)" -dir "$$migration_dir" postgres "$$database_url" $(@:migrate-%=%)
+	$(COMPOSE) run --rm migrate $(@:migrate-%=%)
 
 compose-up:
 	$(COMPOSE) up -d --build --wait
@@ -39,12 +43,15 @@ compose-down:
 	$(COMPOSE) down
 
 logs:
-	$(COMPOSE) logs -f gateway ledger db
+	$(COMPOSE) logs -f gateway ledger auth db redis
 
 proto:
-	$(PROTOC) -I ./proto --go_out=./ledger --go_opt=paths=source_relative \
+	$(PROTOC) -I ./proto $(PROTO_INCLUDES) --go_out=./ledger --go_opt=paths=source_relative \
 		--go-grpc_out=./ledger --go-grpc_opt=paths=source_relative $(LEDGER_PROTO)
-	$(PROTOC) -I ./proto --go_out=./gateway --go_opt=paths=source_relative \
+	$(PROTOC) -I ./proto $(PROTO_INCLUDES) --go_out=./auth --go_opt=paths=source_relative \
+		--go-grpc_out=./auth --go-grpc_opt=paths=source_relative $(AUTH_PROTO)
+	$(PROTOC) -I ./proto $(PROTO_INCLUDES) --go_out=./gateway --go_opt=paths=source_relative \
 		--go-grpc_out=./gateway --go-grpc_opt=paths=source_relative \
-		--go_opt=Mledger/v1/ledger.proto=gateway/ledger/v1 \
-		--go-grpc_opt=Mledger/v1/ledger.proto=gateway/ledger/v1 $(LEDGER_PROTO)
+		--go_opt=Mledger/v1/ledger.proto=gateway/ledger/v1 --go-grpc_opt=Mledger/v1/ledger.proto=gateway/ledger/v1 \
+		--go_opt=Mauth/v1/auth.proto=gateway/auth/v1 --go-grpc_opt=Mauth/v1/auth.proto=gateway/auth/v1 \
+		$(LEDGER_PROTO) $(AUTH_PROTO)

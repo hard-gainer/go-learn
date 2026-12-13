@@ -82,9 +82,9 @@ func TestHTTPRoutesUseLedgerRPC(t *testing.T) {
 		{"empty transactions", http.MethodGet, "/api/transactions", "", ledgerv1.LedgerService_ListTransactions_FullMethodName,
 			&emptypb.Empty{}, &ledgerv1.ListTransactionsResponse{}, http.StatusOK, "[]"},
 		{"report totals", http.MethodGet, "/api/reports/summary?from=2025-09-01&to=2025-09-30", "", ledgerv1.LedgerService_GetReportSummary_FullMethodName,
-			&ledgerv1.ReportSummaryRequest{From: "2025-09-01", To: "2025-09-30"}, &ledgerv1.ReportSummaryResponse{Totals: map[string]float64{"food": 25}}, http.StatusOK, `{"food":25}`},
+			&ledgerv1.ReportSummaryRequest{From: "2025-09-01", To: "2025-09-30"}, &ledgerv1.ReportSummaryResponse{TotalExpenses: 25, Categories: []*ledgerv1.CategorySummary{{Category: "food", Spent: 25}}}, http.StatusOK, `{"categories":[{"category":"food","spent":25,"budget":null,"budget_used_percent":null}],"from":"2025-09-01","to":"2025-09-30","total_expenses":25}`},
 		{"empty report", http.MethodGet, "/api/reports/summary?from=2025-09-01&to=2025-09-30", "", ledgerv1.LedgerService_GetReportSummary_FullMethodName,
-			&ledgerv1.ReportSummaryRequest{From: "2025-09-01", To: "2025-09-30"}, &ledgerv1.ReportSummaryResponse{}, http.StatusOK, "{}"},
+			&ledgerv1.ReportSummaryRequest{From: "2025-09-01", To: "2025-09-30"}, &ledgerv1.ReportSummaryResponse{}, http.StatusOK, `{"categories":[],"from":"2025-09-01","to":"2025-09-30","total_expenses":0}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			handler := routeWithRPC(t, test.rpc, test.request, test.reply, nil)
@@ -105,11 +105,11 @@ func TestLedgerStatusesMapToHTTP(t *testing.T) {
 		{codes.Aborted, "budget exceeded", http.StatusConflict, `{"error":"budget exceeded"}`},
 		{codes.DeadlineExceeded, "deadline exceeded", http.StatusGatewayTimeout, `{"error":"request timed out or was canceled"}`},
 		{codes.Internal, "database unavailable", http.StatusInternalServerError, `{"error":"internal server error"}`},
-		{codes.Unavailable, "connection lost", http.StatusInternalServerError, `{"error":"internal server error"}`},
+		{codes.Unavailable, "connection lost", http.StatusServiceUnavailable, `{"error":"service unavailable"}`},
 	} {
 		t.Run(test.rpcCode.String(), func(t *testing.T) {
 			handler := routeWithRPC(t, ledgerv1.LedgerService_AddTransaction_FullMethodName,
-				&ledgerv1.CreateTransactionRequest{Date: "0001-01-01"}, nil, status.Error(test.rpcCode, test.message))
+				&ledgerv1.CreateTransactionRequest{}, nil, status.Error(test.rpcCode, test.message))
 			checkHTTP(t, handler, http.MethodPost, "/api/transactions", "{}", test.code, test.body)
 		})
 	}
