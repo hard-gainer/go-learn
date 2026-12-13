@@ -4,14 +4,15 @@ import (
 	"context"
 	"errors"
 	"math"
-	"math/big"
-	"strconv"
 	"time"
 
 	"ledger/internal/domain"
 )
 
-var ErrBudgetExceeded = errors.New("budget exceeded")
+var (
+	ErrBudgetExceeded    = errors.New("budget exceeded")
+	ErrRequestIDConflict = errors.New("request_id was already used for a different transaction")
+)
 
 type ValidationError struct {
 	err error
@@ -42,6 +43,11 @@ func (s *ledger) SetBudget(ctx context.Context, budget domain.Budget) error {
 	if err := budget.Validate(); err != nil {
 		return &ValidationError{err: err}
 	}
+	cents, err := domain.AmountCents(budget.Limit)
+	if err != nil {
+		return &ValidationError{err: err}
+	}
+	budget.Limit = float64(cents) / 100
 	return s.writes.WriteCategory(ctx, budget.Category, func(budgets domain.BudgetRepository, _ domain.ExpenseRepository) error {
 		return budgets.UpsertBudget(ctx, budget)
 	})
@@ -55,14 +61,34 @@ func (s *ledger) AddTransaction(ctx context.Context, transaction domain.Transact
 	if err := transaction.Validate(); err != nil {
 		return domain.Transaction{}, &ValidationError{err: err}
 	}
-	amountCents, err := transactionCents(transaction.Amount)
-	if err != nil {
-		return domain.Transaction{}, err
+	if transaction.Date.IsZero() || transaction.Date.Year() < 1 || transaction.Date.Year() > 9999 {
+		return domain.Transaction{}, &ValidationError{err: errors.New("date is required and must be between years 0001 and 9999")}
 	}
+	cents, err := domain.AmountCents(transaction.Amount)
+	if err != nil {
+		return domain.Transaction{}, &ValidationError{err: err}
+	}
+	transaction.Amount = float64(cents) / 100
+	year, month, day := transaction.Date.Date()
+	transaction.Date = time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 
 	var created domain.Transaction
 	err = s.writes.WriteCategory(ctx, transaction.Category, func(budgets domain.BudgetRepository, expenses domain.ExpenseRepository) error {
-		if err := checkBudget(ctx, budgets, expenses, transaction.Category, amountCents); err != nil {
+		if transaction.RequestID != "" {
+			previous, err := expenses.TransactionByRequestID(ctx, transaction.RequestID)
+			switch {
+			case err == nil:
+				transaction.ID = previous.ID
+				if transaction != previous {
+					return ErrRequestIDConflict
+				}
+				created = previous
+				return nil
+			case !errors.Is(err, domain.ErrTransactionNotFound):
+				return err
+			}
+		}
+		if err := checkBudget(ctx, budgets, expenses, transaction.Category, cents); err != nil {
 			return err
 		}
 		var err error
@@ -97,18 +123,4 @@ func checkBudget(ctx context.Context, budgets domain.BudgetRepository, expenses 
 		return ErrBudgetExceeded
 	}
 	return nil
-}
-
-func transactionCents(amount float64) (int64, error) {
-	decimal, ok := new(big.Rat).SetString(strconv.FormatFloat(amount, 'f', -1, 64))
-	if !ok {
-		return 0, errors.New("transaction amount must be finite")
-	}
-	decimal.Mul(decimal, big.NewRat(100, 1))
-	cents, err := strconv.ParseInt(decimal.FloatString(0), 10, 64)
-	const maxAmountCents = 99_999_999_999_999
-	if err != nil || cents > maxAmountCents {
-		return 0, errors.New("transaction amount exceeds the supported range")
-	}
-	return cents, nil
 }

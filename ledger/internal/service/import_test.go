@@ -31,9 +31,9 @@ func TestImportTransactionsReturnsCompletedResultsAfterCancellation(t *testing.T
 	defer cancel()
 	transactions := []domain.Transaction{
 		{Category: "invalid", Description: "invalid amount"},
-		{Category: "accepted", Amount: 1, Description: "test expense"},
-		{Category: "blocked", Amount: 1, Description: "test expense"},
-		{Category: "pending", Amount: 1, Description: "test expense"},
+		{Category: "accepted", Amount: 1, Description: "test expense", Date: time.Now()},
+		{Category: "blocked", Amount: 1, Description: "test expense", Date: time.Now()},
+		{Category: "pending", Amount: 1, Description: "test expense", Date: time.Now()},
 	}
 	type result struct {
 		summary domain.ImportSummary

@@ -105,11 +105,11 @@ func TestLedgerStatusesMapToHTTP(t *testing.T) {
 		{codes.Aborted, "budget exceeded", http.StatusConflict, `{"error":"budget exceeded"}`},
 		{codes.DeadlineExceeded, "deadline exceeded", http.StatusGatewayTimeout, `{"error":"request timed out or was canceled"}`},
 		{codes.Internal, "database unavailable", http.StatusInternalServerError, `{"error":"internal server error"}`},
-		{codes.Unavailable, "connection lost", http.StatusInternalServerError, `{"error":"internal server error"}`},
+		{codes.Unavailable, "connection lost", http.StatusServiceUnavailable, `{"error":"service unavailable"}`},
 	} {
 		t.Run(test.rpcCode.String(), func(t *testing.T) {
 			handler := routeWithRPC(t, ledgerv1.LedgerService_AddTransaction_FullMethodName,
-				&ledgerv1.CreateTransactionRequest{Date: "0001-01-01"}, nil, status.Error(test.rpcCode, test.message))
+				&ledgerv1.CreateTransactionRequest{}, nil, status.Error(test.rpcCode, test.message))
 			checkHTTP(t, handler, http.MethodPost, "/api/transactions", "{}", test.code, test.body)
 		})
 	}

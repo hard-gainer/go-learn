@@ -10,7 +10,7 @@ import (
 	"ledger/testutil"
 )
 
-const testMigration = "migrations/00001_create_budgets_and_expenses.up.sql"
+const testMigration = "migrations"
 
 func TestTransactionValidation(t *testing.T) {
 	t.Parallel()
@@ -80,7 +80,7 @@ func TestServiceBudgetLimit(t *testing.T) {
 	}
 
 	_, err = svc.AddTransaction(ctx, ledger.Transaction{
-		Amount: 2500, Category: "еда", Description: "ужин",
+		Amount: 2500, Category: "еда", Description: "ужин", Date: created.Date,
 	})
 	if !errors.Is(err, ledger.ErrBudgetExceeded) {
 		t.Fatalf("adding above the limit: error = %v, want ErrBudgetExceeded", err)

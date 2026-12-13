@@ -26,9 +26,19 @@ func listBudgets(client ledgerv1.LedgerServiceClient) http.HandlerFunc {
 func createBudget(client ledgerv1.LedgerServiceClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req CreateBudgetRequest
-		if err := decodeJSON(r.Body, &req); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+		if err := decodeJSON(http.MaxBytesReader(w, r.Body, 64<<10), &req); err != nil {
+			writeBodyError(w, err)
 			return
+		}
+		statusCode := http.StatusCreated
+		if r.Method == http.MethodPut {
+			category := r.PathValue("category")
+			if req.Category != "" && req.Category != category {
+				writeError(w, http.StatusBadRequest, "category in the body must match the URL")
+				return
+			}
+			req.Category = category
+			statusCode = http.StatusOK
 		}
 
 		budget, err := client.SetBudget(r.Context(), req.toRPC())
@@ -36,6 +46,6 @@ func createBudget(client ledgerv1.LedgerServiceClient) http.HandlerFunc {
 			writeRPCError(w, r, "set budget", err)
 			return
 		}
-		WriteJSON(w, http.StatusCreated, NewBudgetResponse(budget))
+		WriteJSON(w, statusCode, NewBudgetResponse(budget))
 	}
 }

@@ -6,7 +6,10 @@ import (
 	"time"
 )
 
-var ErrBudgetNotFound = errors.New("budget not found")
+var (
+	ErrBudgetNotFound      = errors.New("budget not found")
+	ErrTransactionNotFound = errors.New("transaction not found")
+)
 
 type BudgetRepository interface {
 	UpsertBudget(ctx context.Context, budget Budget) error
@@ -16,6 +19,7 @@ type BudgetRepository interface {
 
 type ExpenseRepository interface {
 	InsertTransaction(ctx context.Context, transaction Transaction) (Transaction, error)
+	TransactionByRequestID(ctx context.Context, requestID string) (Transaction, error)
 	ListTransactions(ctx context.Context) ([]Transaction, error)
 	SumByCategory(ctx context.Context, category string) (float64, error)
 	ListExpenseCategories(ctx context.Context, from, to time.Time) ([]string, error)

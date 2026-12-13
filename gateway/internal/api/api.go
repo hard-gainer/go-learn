@@ -10,6 +10,7 @@ import (
 )
 
 type CreateTransactionRequest struct {
+	RequestID   string    `json:"request_id,omitempty"`
 	Amount      float64   `json:"amount"`
 	Category    string    `json:"category"`
 	Description string    `json:"description"`
@@ -62,10 +63,18 @@ type BudgetResponse struct {
 func (req CreateTransactionRequest) toRPC() *ledgerv1.CreateTransactionRequest {
 	return &ledgerv1.CreateTransactionRequest{
 		Amount:      req.Amount,
+		RequestId:   req.RequestID,
 		Category:    req.Category,
 		Description: req.Description,
-		Date:        req.Date.Format(time.DateOnly),
+		Date:        dateString(req.Date),
 	}
+}
+
+func dateString(date time.Time) string {
+	if date.IsZero() {
+		return ""
+	}
+	return date.Format(time.DateOnly)
 }
 
 func NewTransactionResponse(tx *ledgerv1.Transaction) TransactionResponse {
@@ -100,10 +109,6 @@ func RegisterRoutes(mux *http.ServeMux, client ledgerv1.LedgerServiceClient) {
 	mux.HandleFunc("POST "+prefix+"/transactions/bulk", bulkTransactions(client))
 	mux.HandleFunc("GET "+prefix+"/budgets", listBudgets(client))
 	mux.HandleFunc("POST "+prefix+"/budgets", createBudget(client))
-	mux.HandleFunc("PUT "+prefix+"/budgets/{category}", notImplemented)
+	mux.HandleFunc("PUT "+prefix+"/budgets/{category}", createBudget(client))
 	mux.HandleFunc("GET "+prefix+"/reports/summary", reportSummary(client))
-}
-
-func notImplemented(w http.ResponseWriter, _ *http.Request) {
-	writeError(w, http.StatusNotImplemented, http.StatusText(http.StatusNotImplemented))
 }

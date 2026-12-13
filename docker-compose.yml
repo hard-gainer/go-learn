@@ -1,5 +1,13 @@
 name: go-learn
 
+x-database-env: &database-env
+  PGHOST: db
+  PGPORT: 5432
+  PGUSER: ${POSTGRES_USER:-postgres}
+  PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
+  PGDATABASE: ${POSTGRES_DB:-cashcraft}
+  PGSSLMODE: disable
+
 services:
   db:
     image: postgres:19-alpine
@@ -11,42 +19,94 @@ services:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql
+    networks: [backend]
     healthcheck:
       test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
-      interval: 5s
+      interval: 3s
       timeout: 3s
-      retries: 10
+      retries: 15
+
+  redis:
+    image: redis:7-alpine
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  migrate:
+    build:
+      context: ./ledger
+      target: migrator
+    environment: *database-env
+    networks: [backend]
+    depends_on:
+      db:
+        condition: service_healthy
 
   ledger:
     build: ./ledger
     environment:
+      <<: *database-env
+      DATABASE_URL: postgres://db:5432
       LEDGER_PORT: ${LEDGER_PORT:-50051}
-      DATABASE_URL: ${LEDGER_DATABASE_URL:-}
-      DB_HOST: db
-      DB_USER: ${POSTGRES_USER:-postgres}
-      DB_PASS: ${POSTGRES_PASSWORD:-postgres}
-      DB_NAME: ${POSTGRES_DB:-cashcraft}
+      REDIS_ADDR: redis:6379
+      REDIS_DB: ${REDIS_DB:-0}
+      REPORT_CACHE_TTL: ${REPORT_CACHE_TTL:-30s}
+    networks: [backend]
     depends_on:
-      db:
+      migrate:
+        condition: service_completed_successfully
+      redis:
         condition: service_healthy
+
+  auth:
+    build: ./auth
+    environment:
+      <<: *database-env
+      DATABASE_URL: postgres://db:5432
+      AUTH_PORT: ${AUTH_PORT:-50052}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      JWT_TTL: ${JWT_TTL:-1h}
+    networks: [backend]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
   gateway:
     build: ./gateway
     environment:
-      LEDGER_ADDR: ${LEDGER_ADDR:-ledger:${LEDGER_PORT:-50051}}
-      REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-2s}
+      LEDGER_ADDR: ledger:${LEDGER_PORT:-50051}
+      AUTH_ADDR: auth:${AUTH_PORT:-50052}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-10s}
     ports:
-      - "${GATEWAY_PORT:-8080}:8080"
+      - "127.0.0.1:${GATEWAY_PORT:-8080}:8080"
+    networks: [backend, edge]
     depends_on:
-      db:
-        condition: service_healthy
       ledger:
         condition: service_started
+      auth:
+        condition: service_started
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:8080/ping"]
-      interval: 5s
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/ping"]
+      interval: 3s
       timeout: 3s
-      retries: 5
+      retries: 10
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    command: ["tunnel", "--no-autoupdate", "--url", "http://gateway:8080"]
+    profiles: [public]
+    networks: [edge]
+    depends_on:
+      gateway:
+        condition: service_healthy
+
+networks:
+  backend:
+  edge:
 
 volumes:
   postgres-data:

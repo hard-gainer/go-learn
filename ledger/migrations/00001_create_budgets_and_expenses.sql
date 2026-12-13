@@ -12,3 +12,6 @@ CREATE TABLE expenses (
     description TEXT,
     date DATE NOT NULL
 );
+-- +goose Down
+DROP TABLE expenses;
+DROP TABLE budgets;

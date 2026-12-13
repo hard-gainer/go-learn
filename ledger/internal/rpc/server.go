@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ledger/app"
+	"ledger/internal/domain"
 	ledgerv1 "ledger/ledger/v1"
 
 	"google.golang.org/grpc/codes"
@@ -56,7 +57,11 @@ func (s *Server) SetBudget(ctx context.Context, req *ledgerv1.CreateBudgetReques
 	if err := s.service.SetBudget(ctx, budget); err != nil {
 		return nil, serviceError(ctx, "set budget", err)
 	}
-	return &ledgerv1.Budget{Category: budget.Category, Limit: budget.Limit}, nil
+	cents, err := domain.AmountCents(budget.Limit)
+	if err != nil {
+		return nil, serviceError(ctx, "normalize budget", err)
+	}
+	return &ledgerv1.Budget{Category: budget.Category, Limit: float64(cents) / 100}, nil
 }
 
 func (s *Server) ListBudgets(ctx context.Context, _ *emptypb.Empty) (*ledgerv1.ListBudgetsResponse, error) {
@@ -121,21 +126,14 @@ func (s *Server) ImportTransactions(ctx context.Context, req *ledgerv1.ImportTra
 }
 
 func transactionFromRequest(req *ledgerv1.CreateTransactionRequest) (app.Transaction, error) {
-	transaction := app.Transaction{Amount: req.GetAmount(), Category: req.GetCategory(), Description: req.GetDescription()}
-	value := req.GetDate()
-	if value == "" {
-		return transaction, nil
-	}
-	layout := time.RFC3339
-	if len(value) == len(time.DateOnly) {
-		layout = time.DateOnly
-	}
-	date, err := time.Parse(layout, value)
+	date, err := domain.ParseTransactionDate(req.GetDate())
 	if err != nil {
-		return app.Transaction{}, status.Error(codes.InvalidArgument, "date must be YYYY-MM-DD or RFC 3339")
+		return app.Transaction{}, status.Error(codes.InvalidArgument, err.Error())
 	}
-	transaction.Date = date
-	return transaction, nil
+	return app.Transaction{
+		Amount: req.GetAmount(), Category: req.GetCategory(), Description: req.GetDescription(),
+		Date: date, RequestID: req.GetRequestId(),
+	}, nil
 }
 
 func transactionResponse(tx app.Transaction) *ledgerv1.Transaction {
@@ -154,6 +152,8 @@ func serviceError(ctx context.Context, operation string, err error) error {
 		return status.FromContextError(err).Err()
 	case errors.As(err, &invalid):
 		return status.Error(codes.InvalidArgument, invalid.Error())
+	case errors.Is(err, app.ErrRequestIDConflict):
+		return status.Error(codes.AlreadyExists, err.Error())
 	case errors.Is(err, app.ErrBudgetExceeded):
 		return status.Error(codes.FailedPrecondition, app.ErrBudgetExceeded.Error())
 	default:

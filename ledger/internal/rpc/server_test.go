@@ -37,7 +37,7 @@ func testClient(t *testing.T, service app.Service) ledgerv1.LedgerServiceClient 
 }
 
 func TestLedgerRPCWithPostgreSQL(t *testing.T) {
-	service := testutil.NewService(t, "../../migrations/00001_create_budgets_and_expenses.up.sql")
+	service := testutil.NewService(t, "../../migrations")
 	client := testClient(t, service)
 	ctx := t.Context()
 	empty := &emptypb.Empty{}

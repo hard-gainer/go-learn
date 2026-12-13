@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"math"
 	"net/http"
 	"os"
 	"time"
 
+	authv1 "gateway/auth/v1"
 	"gateway/internal/api"
 	ledgerv1 "gateway/ledger/v1"
 
@@ -16,14 +16,6 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 )
-
-// В сервисе Gateway напишите функцию main, которая запускает простой HTTP-сервер на порту
-// (например, 8080). Реализуйте обработчик пути /ping, который при GET-запросе возвращает
-// JSON-строку “pong” со статусом 200 OK. Это поможет проверить, что сервер запущен и отвечает.
-
-func handlePing(w http.ResponseWriter, r *http.Request) {
-	api.WriteJSON(w, http.StatusOK, "pong")
-}
 
 func main() {
 	if err := run(context.Background()); err != nil {
@@ -36,47 +28,79 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	address := os.Getenv("LEDGER_ADDR")
-	if address == "" {
-		address = "localhost:50051"
+	authorization, err := api.NewAuthorization(os.Getenv("JWT_SECRET"))
+	if err != nil {
+		return err
 	}
+	ledgerAddress := envOrDefault("LEDGER_ADDR", "localhost:50051")
+	ledger, err := connect(ctx, ledgerAddress, ledgerv1.LedgerService_ServiceDesc.ServiceName)
+	if err != nil {
+		return err
+	}
+	defer ledger.Close()
+	authAddress := envOrDefault("AUTH_ADDR", "localhost:50052")
+	auth, err := connect(ctx, authAddress, authv1.AuthService_ServiceDesc.ServiceName)
+	if err != nil {
+		return err
+	}
+	defer auth.Close()
+	server := &http.Server{
+		Addr:              ":8080",
+		Handler:           newHandler(ledgerv1.NewLedgerServiceClient(ledger), authv1.NewAuthServiceClient(auth), authorization, timeout),
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    32 << 10,
+	}
+	log.Printf("Gateway listening on %s", server.Addr)
+	return server.ListenAndServe()
+}
+
+func connect(ctx context.Context, address, service string) (*grpc.ClientConn, error) {
 	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(math.MaxInt32)))
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(64<<20)))
 	if err != nil {
-		return fmt.Errorf("create Ledger gRPC client: %w", err)
+		return nil, fmt.Errorf("create gRPC client for %s: %w", service, err)
 	}
-	defer conn.Close()
-	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
+	startup, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	health, err := healthpb.NewHealthClient(conn).Check(startup, &healthpb.HealthCheckRequest{
-		Service: ledgerv1.LedgerService_ServiceDesc.ServiceName,
+		Service: service,
 	}, grpc.WaitForReady(true))
-	cancel()
-	if err != nil {
-		return fmt.Errorf("connect to Ledger at %s: %w", address, err)
+	if err != nil || health.GetStatus() != healthpb.HealthCheckResponse_SERVING {
+		_ = conn.Close()
+		if err != nil {
+			return nil, fmt.Errorf("connect to %s at %s: %w", service, address, err)
+		}
+		return nil, fmt.Errorf("%s at %s is not serving: %s", service, address, health.GetStatus())
 	}
-	if health.GetStatus() != healthpb.HealthCheckResponse_SERVING {
-		return fmt.Errorf("Ledger at %s is not serving: %s", address, health.GetStatus())
+	return conn, nil
+}
+
+func envOrDefault(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
 	}
-	log.Printf("Gateway connected to Ledger at %s", address)
-	return http.ListenAndServe(":8080", newHandler(ledgerv1.NewLedgerServiceClient(conn), timeout))
+	return fallback
 }
 
 func requestTimeoutFromEnv() (time.Duration, error) {
-	value := os.Getenv("REQUEST_TIMEOUT")
-	if value == "" {
-		return 2 * time.Second, nil
-	}
+	value := envOrDefault("REQUEST_TIMEOUT", "10s")
 	timeout, err := time.ParseDuration(value)
 	if err != nil || timeout <= 0 {
-		return 0, fmt.Errorf("REQUEST_TIMEOUT must be a positive duration, for example 2s")
+		return 0, fmt.Errorf("REQUEST_TIMEOUT must be a positive duration, for example 10s")
 	}
 	return timeout, nil
 }
 
-func newHandler(client ledgerv1.LedgerServiceClient, timeout time.Duration) http.Handler {
+func newHandler(ledger ledgerv1.LedgerServiceClient, auth authv1.AuthServiceClient, authorization *api.Authorization, timeout time.Duration) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /ping", handlePing)
-	api.RegisterRoutes(mux, client)
+	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, _ *http.Request) {
+		api.WriteJSON(w, http.StatusOK, "pong")
+	})
+	api.RegisterAuthRoutes(mux, auth)
+	protected := http.NewServeMux()
+	api.RegisterRoutes(protected, ledger)
+	mux.Handle("/api/", authorization.Require(protected))
 	return logRequests(api.RequestTimeout(api.JSONResponses(mux), timeout))
 }
 

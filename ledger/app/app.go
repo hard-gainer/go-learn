@@ -17,7 +17,10 @@ type ImportSummary = domain.ImportSummary
 type ImportFailure = domain.ImportFailure
 type ValidationError = service.ValidationError
 
-var ErrBudgetExceeded = service.ErrBudgetExceeded
+var (
+	ErrBudgetExceeded    = service.ErrBudgetExceeded
+	ErrRequestIDConflict = service.ErrRequestIDConflict
+)
 
 func New(ctx context.Context) (Service, func() error, error) {
 	pool, err := db.Open(ctx)
