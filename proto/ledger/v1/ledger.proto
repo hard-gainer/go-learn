@@ -57,6 +57,16 @@ message ReportSummaryRequest {
 
 message ReportSummaryResponse {
   map<string, double> totals = 1;
+  double total_expenses = 2;
+  repeated CategorySummary categories = 3;
+  string cache_status = 4;
+}
+
+message CategorySummary {
+  string category = 1;
+  double spent = 2;
+  optional double budget = 3;
+  optional double budget_used_percent = 4;
 }
 
 message ImportTransactionsRequest {

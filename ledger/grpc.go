@@ -34,7 +34,7 @@ func runGRPC(ctx context.Context) error {
 	defer listener.Close()
 
 	server := grpc.NewServer(grpc.MaxRecvMsgSize(rpc.MaxRequestSize), grpc.UnaryInterceptor(rpc.RequireOwner))
-	ledgerv1.RegisterLedgerServiceServer(server, rpc.New(svc))
+	ledgerv1.RegisterLedgerServiceServer(server, rpc.New(svc, svc.Reports))
 	healthServer := health.NewServer()
 	healthServer.SetServingStatus(ledgerv1.LedgerService_ServiceDesc.ServiceName, healthpb.HealthCheckResponse_SERVING)
 	healthpb.RegisterHealthServer(server, healthServer)

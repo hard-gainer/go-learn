@@ -11,6 +11,7 @@ import (
 
 	"ledger/app"
 	"ledger/internal/domain"
+	"ledger/internal/report"
 	ledgerv1 "ledger/ledger/v1"
 
 	"google.golang.org/grpc/codes"
@@ -22,10 +23,11 @@ import (
 type Server struct {
 	ledgerv1.UnimplementedLedgerServiceServer
 	service app.Service
+	reports *report.DetailedService
 }
 
-func New(service app.Service) *Server {
-	return &Server{service: service}
+func New(service app.Service, reports *report.DetailedService) *Server {
+	return &Server{service: service, reports: reports}
 }
 
 func (s *Server) AddTransaction(ctx context.Context, req *ledgerv1.CreateTransactionRequest) (*ledgerv1.Transaction, error) {
@@ -82,15 +84,20 @@ func (s *Server) GetReportSummary(ctx context.Context, req *ledgerv1.ReportSumma
 	if fromErr != nil || toErr != nil || len(req.GetFrom()) != len(time.DateOnly) || len(req.GetTo()) != len(time.DateOnly) {
 		return nil, status.Error(codes.InvalidArgument, "from and to must be YYYY-MM-DD")
 	}
-	summary, err := s.service.GetReportSummary(ctx, from, to)
+	summary, cacheStatus, err := s.reports.Summary(ctx, from, to)
 	if err != nil {
 		return nil, serviceError(ctx, "get report summary", err)
 	}
-	totals := make(map[string]float64, len(summary))
-	for _, entry := range summary {
-		totals[entry.Category] = entry.Total
+	result := &ledgerv1.ReportSummaryResponse{
+		Totals: make(map[string]float64, len(summary.Categories)), TotalExpenses: summary.Total, CacheStatus: cacheStatus,
 	}
-	return &ledgerv1.ReportSummaryResponse{Totals: totals}, nil
+	for _, row := range summary.Categories {
+		result.Totals[row.Category] = row.Spent
+		result.Categories = append(result.Categories, &ledgerv1.CategorySummary{
+			Category: row.Category, Spent: row.Spent, Budget: row.Budget, BudgetUsedPercent: row.BudgetUsedPercent,
+		})
+	}
+	return result, nil
 }
 
 func (s *Server) ImportTransactions(ctx context.Context, req *ledgerv1.ImportTransactionsRequest) (*ledgerv1.ImportTransactionsResponse, error) {
@@ -152,6 +159,8 @@ func serviceError(ctx context.Context, operation string, err error) error {
 		return status.FromContextError(err).Err()
 	case errors.As(err, &invalid):
 		return status.Error(codes.InvalidArgument, invalid.Error())
+	case errors.Is(err, domain.ErrInvalidReportRange):
+		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, app.ErrRequestIDConflict):
 		return status.Error(codes.AlreadyExists, err.Error())
 	case errors.Is(err, app.ErrBudgetExceeded):

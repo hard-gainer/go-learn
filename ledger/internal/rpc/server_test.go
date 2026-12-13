@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"ledger/app"
+	"ledger/internal/report"
+	"ledger/internal/repository/pg"
+	"ledger/internal/service"
 	ledgerv1 "ledger/ledger/v1"
 	"ledger/testutil"
 
@@ -20,11 +23,11 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
-func testClient(t *testing.T, service app.Service) ledgerv1.LedgerServiceClient {
+func testClient(t *testing.T, service app.Service, reports *report.DetailedService) ledgerv1.LedgerServiceClient {
 	t.Helper()
 	listener := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()
-	ledgerv1.RegisterLedgerServiceServer(server, New(service))
+	ledgerv1.RegisterLedgerServiceServer(server, New(service, reports))
 	go server.Serve(listener)
 	t.Cleanup(server.Stop)
 	conn, err := grpc.NewClient("passthrough:///ledger", grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -37,8 +40,8 @@ func testClient(t *testing.T, service app.Service) ledgerv1.LedgerServiceClient 
 }
 
 func TestLedgerRPCWithPostgreSQL(t *testing.T) {
-	service := testutil.NewService(t, "../../migrations")
-	client := testClient(t, service)
+	repository := pg.New(testutil.NewPostgres(t, "../../migrations"))
+	client := testClient(t, service.New(repository, repository, repository), report.NewDetailed(repository, nil, time.Second))
 	ctx := t.Context()
 	empty := &emptypb.Empty{}
 
@@ -140,7 +143,7 @@ func (s failingStore) ListTransactions(context.Context) ([]app.Transaction, erro
 
 func TestLedgerRPCPreservesDeadlineAndMasksInternalErrors(t *testing.T) {
 	store := failingStore{entered: make(chan struct{}), stopped: make(chan error, 1)}
-	client := testClient(t, store)
+	client := testClient(t, store, nil)
 	_, err := client.ListTransactions(t.Context(), &emptypb.Empty{})
 	if status.Code(err) != codes.Internal || status.Convert(err).Message() != "internal server error" {
 		t.Fatalf("internal error = %v", err)
