@@ -132,6 +132,29 @@ func (s *Server) ImportTransactions(ctx context.Context, req *ledgerv1.ImportTra
 	return response, nil
 }
 
+func (s *Server) ImportCSV(ctx context.Context, req *ledgerv1.ImportCSVRequest) (*ledgerv1.ImportTransactionsResponse, error) {
+	summary, err := s.service.ImportCSV(ctx, req.GetData())
+	if err != nil {
+		return nil, serviceError(ctx, "import CSV", err)
+	}
+	result := &ledgerv1.ImportTransactionsResponse{Accepted: summary.Accepted, Rejected: summary.Rejected}
+	for _, failure := range summary.Errors {
+		err := serviceError(ctx, fmt.Sprintf("import CSV line %d", failure.Index), failure.Err)
+		result.Errors = append(result.Errors, &ledgerv1.ImportFailure{
+			Index: int64(failure.Index), Error: status.Convert(err).Message(),
+		})
+	}
+	return result, nil
+}
+
+func (s *Server) ExportCSV(ctx context.Context, _ *emptypb.Empty) (*ledgerv1.CSVExport, error) {
+	raw, err := s.service.ExportCSV(ctx)
+	if err != nil {
+		return nil, serviceError(ctx, "export CSV", err)
+	}
+	return &ledgerv1.CSVExport{Data: raw}, nil
+}
+
 func transactionFromRequest(req *ledgerv1.CreateTransactionRequest) (app.Transaction, error) {
 	date, err := domain.ParseTransactionDate(req.GetDate())
 	if err != nil {

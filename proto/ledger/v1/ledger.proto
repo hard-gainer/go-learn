@@ -13,6 +13,8 @@ service LedgerService {
   rpc SetBudget(CreateBudgetRequest) returns (Budget);
   rpc ListBudgets(google.protobuf.Empty) returns (ListBudgetsResponse);
   rpc GetReportSummary(ReportSummaryRequest) returns (ReportSummaryResponse);
+  rpc ImportCSV(ImportCSVRequest) returns (ImportTransactionsResponse);
+  rpc ExportCSV(google.protobuf.Empty) returns (CSVExport);
   rpc ImportTransactions(ImportTransactionsRequest) returns (ImportTransactionsResponse);
 }
 
@@ -67,6 +69,14 @@ message CategorySummary {
   double spent = 2;
   optional double budget = 3;
   optional double budget_used_percent = 4;
+}
+
+message ImportCSVRequest {
+  bytes data = 1;
+}
+
+message CSVExport {
+  bytes data = 1;
 }
 
 message ImportTransactionsRequest {

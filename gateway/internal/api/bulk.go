@@ -38,8 +38,8 @@ func bulkTransactions(client ledgerv1.LedgerServiceClient) http.HandlerFunc {
 		}
 
 		var items []json.RawMessage
-		if err := decodeSingleJSON(r.Body, &items, "array"); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+		if err := decodeSingleJSON(http.MaxBytesReader(w, r.Body, maxImportBody), &items, "array"); err != nil {
+			writeBodyError(w, err)
 			return
 		}
 		if items == nil {

@@ -107,6 +107,8 @@ func RegisterRoutes(mux *http.ServeMux, client ledgerv1.LedgerServiceClient) {
 	mux.HandleFunc("GET "+prefix+"/transactions", listTransactions(client))
 	mux.HandleFunc("POST "+prefix+"/transactions", createTransaction(client))
 	mux.HandleFunc("POST "+prefix+"/transactions/bulk", bulkTransactions(client))
+	mux.HandleFunc("POST "+prefix+"/transactions/import.csv", importCSV(client))
+	mux.HandleFunc("GET "+prefix+"/transactions/export.csv", exportCSV(client))
 	mux.HandleFunc("GET "+prefix+"/budgets", listBudgets(client))
 	mux.HandleFunc("POST "+prefix+"/budgets", createBudget(client))
 	mux.HandleFunc("PUT "+prefix+"/budgets/{category}", createBudget(client))

@@ -26,6 +26,8 @@ type Service interface {
 	AddTransaction(ctx context.Context, transaction domain.Transaction) (domain.Transaction, error)
 	ImportTransactions(ctx context.Context, transactions []domain.Transaction, workerCount int) (domain.ImportSummary, error)
 	ListTransactions(ctx context.Context) ([]domain.Transaction, error)
+	ImportCSV(ctx context.Context, raw []byte) (domain.ImportSummary, error)
+	ExportCSV(ctx context.Context) ([]byte, error)
 	GetReportSummary(ctx context.Context, from, to time.Time) ([]domain.CategoryTotal, error)
 }
 

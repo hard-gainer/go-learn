@@ -94,7 +94,6 @@ func (w *jsonResponseWriter) WriteHeader(status int) {
 			return
 		}
 	}
-	w.Header().Set("Content-Type", jsonContentType)
 	w.ResponseWriter.WriteHeader(status)
 }
 
