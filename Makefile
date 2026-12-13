@@ -5,7 +5,7 @@ LEDGER_PROTO := proto/ledger/v1/ledger.proto
 AUTH_PROTO := proto/auth/v1/auth.proto
 MODULES := auth gateway ledger
 
-.PHONY: build test migrate-up migrate-down compose-up compose-down logs proto
+.PHONY: build test race coverage migrate-up migrate-down compose-up compose-down logs proto
 
 build:
 	mkdir -p bin
@@ -14,6 +14,24 @@ build:
 test:
 	go test ./...
 	@set -e; for module in $(MODULES); do go -C "$$module" test ./...; done
+
+race:
+	@set -e; for module in $(MODULES); do go -C "$$module" test -race ./...; done
+
+coverage:
+	@set -eu; \
+	profiles=$$(mktemp -d); \
+	trap 'rm -rf -- "$$profiles"' EXIT; \
+	for module in $(MODULES); do \
+		go -C "$$module" test -coverpkg=./... -covermode=atomic -coverprofile="$$profiles/$$module" ./...; \
+	done; \
+	for module in $(MODULES); do sed '1d; s|^|./|' "$$profiles/$$module"; done > "$$profiles/combined"; \
+	awk 'BEGIN { print "mode: atomic" } \
+	     !($$1 in statements) { order[++n] = $$1; statements[$$1] = $$2 } \
+	     { counts[$$1] += $$3 } \
+	     END { for (i = 1; i <= n; i++) { block = order[i]; printf "%s %d %.0f\n", block, statements[block], counts[block] } }' \
+	     "$$profiles/combined" > "$$profiles/cover.out"; \
+	mv "$$profiles/cover.out" cover.out
 
 migrate-up migrate-down:
 	$(COMPOSE) run --rm migrate $(@:migrate-%=%)
