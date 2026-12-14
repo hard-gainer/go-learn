@@ -50,10 +50,12 @@ func New(ctx context.Context) (*Application, func() error, error) {
 	redis, err := cache.Open(ctx)
 	if err != nil {
 		log.Printf("Ledger Redis cache unavailable: %v", err)
+	} else {
+		log.Print("Ledger connected to Redis")
 	}
 	repository := pg.New(pool)
 	application := &Application{
-		Service: service.New(repository, repository, repository),
+		Service: cache.WithBudgetLists(service.New(repository, repository, repository), redis),
 		Reports: report.NewDetailed(repository, redis, ttl),
 	}
 	closeResources := func() error {
